@@ -6,7 +6,6 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UserSecretsId>dotnet-download_redirector-0c34896a-be1e-4261-8910-33a4a7b61acf</UserSecretsId>
     <RootNamespace>download_redirector</RootNamespace>
 
     <Version>1.2.4</Version>
