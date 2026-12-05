@@ -142,3 +142,22 @@ installer/Output/
 # 9. Publish Output (dotnet publish local)
 # ------------------------------------------------------------------------------
 publish/
+
+# ------------------------------------------------------------------------------
+# 10. Arquivos de agentes de IA (agents, skills, memorias e instrucoes locais)
+# ------------------------------------------------------------------------------
+.agents/
+.claude/
+.qwen/
+.gemini/
+.pi/
+.codex/
+.cursor/
+.windsurf/
+graphify-out/
+openwiki/
+skills-lock.json
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+QWEN.md
