@@ -15,6 +15,27 @@ O Download Redirector é um aplicativo de bandeja (System Tray) para Windows, ex
 
 ---
 
+## 🚧 Progresso da versão 2.0 (Linux + Windows)
+
+> Seção mantida pelo Pi (auditor do projeto). O acompanhamento completo está na [issue #1](https://github.com/vitoaldo/download-redirector/issues/1).
+> Trabalho na branch `feat/linux-support`; a `main` só recebe o PR final.
+
+**Estado atual da branch:** núcleo em .NET 11 sem interface gráfica (modo `--once`/serviço). A interface volta na Etapa 4.
+
+| Etapa | Escopo | Status |
+|---|---|---|
+| 0 | Abordagem: Avalonia 12, .NET 11, sem Hosting/DI, pacote Linux `tar.gz` | ✅ Aprovada |
+| 1 | .NET 11 + núcleo sem Hosting/DI + limpeza ([#9](https://github.com/vitoaldo/download-redirector/issues/9), [#8](https://github.com/vitoaldo/download-redirector/issues/8), [#11](https://github.com/vitoaldo/download-redirector/issues/11)) | ✅ Revisada (correção em [#12](https://github.com/vitoaldo/download-redirector/issues/12)) |
+| 2 | Correções do organizador com testes ([#2](https://github.com/vitoaldo/download-redirector/issues/2), [#3](https://github.com/vitoaldo/download-redirector/issues/3), [#4](https://github.com/vitoaldo/download-redirector/issues/4), [#5](https://github.com/vitoaldo/download-redirector/issues/5), [#10](https://github.com/vitoaldo/download-redirector/issues/10), [#12](https://github.com/vitoaldo/download-redirector/issues/12)) | 🔄 Em andamento |
+| 3 | Configuração por usuário + migração ([#6](https://github.com/vitoaldo/download-redirector/issues/6), [#7](https://github.com/vitoaldo/download-redirector/issues/7)) | ⏳ Pendente |
+| 4 | Interface multiplataforma (Avalonia) | ⏳ Pendente |
+| 5 | Pacote Linux, instalador Windows e CI/CD | ⏳ Pendente |
+| 6 | Documentação + pré-release | ⏳ Pendente |
+
+_Última atualização: 05/12/2026._
+
+---
+
 ## ✨ Principais Funcionalidades
 
 - **Múltiplos Diretórios e Regras Avançadas**: Você não está mais restrito à pasta Downloads. Adicione quantas pastas quiser para serem vigiadas e defina múltiplos caminhos de destino escolhidos a dedo pelas extensões que devem receber.
