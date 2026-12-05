@@ -329,4 +329,396 @@ public sealed class OrganizerTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    private static string CreateReadyFile(string directory, string fileName, string content = "conteudo")
+    {
+        var path = Path.Combine(directory, fileName);
+        File.WriteAllText(path, content);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-5));
+        return path;
+    }
+
+    [Fact]
+    public void OrganizeOnce_MovesByExtensionCaseInsensitiveAndDefaultTarget()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-rules-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var sourceFallbackDir = Path.Combine(tempDir, "in-fallback");
+        var docsDir = Path.Combine(tempDir, "docs");
+        var imgsDir = Path.Combine(tempDir, "imgs");
+        var defaultDir = Path.Combine(tempDir, "default");
+        Directory.CreateDirectory(sourceDir);
+        Directory.CreateDirectory(sourceFallbackDir);
+
+        try
+        {
+            CreateReadyFile(sourceDir, "RELATORIO.PDF");
+            CreateReadyFile(sourceDir, "foto.jpg");
+            CreateReadyFile(sourceDir, "desconhecido.xyz");
+            CreateReadyFile(sourceFallbackDir, "solto.bin");
+
+            var organizer = new Organizer(CreateMemoryLogger());
+            var settings = new WatcherSettings
+            {
+                Folders =
+                [
+                    new WatchedFolder
+                    {
+                        SourcePath = sourceDir,
+                        DefaultTargetPath = defaultDir,
+                        Targets =
+                        [
+                            new TargetFolder { TargetPath = docsDir, Extensions = [".pdf"] },
+                            new TargetFolder { TargetPath = imgsDir, Extensions = [".JPG"] }
+                        ]
+                    },
+                    new WatchedFolder
+                    {
+                        SourcePath = sourceFallbackDir,
+                        DefaultTargetPath = string.Empty
+                    }
+                ]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            Assert.True(File.Exists(Path.Combine(docsDir, "RELATORIO.PDF")));
+            Assert.True(File.Exists(Path.Combine(imgsDir, "foto.jpg")));
+            Assert.True(File.Exists(Path.Combine(defaultDir, "desconhecido.xyz")));
+            Assert.True(File.Exists(Path.Combine(sourceFallbackDir, "Outros", "solto.bin")));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OrganizeOnce_RepeatedNameCollisions_UsesIncrementalCountersWithoutException()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-collision-{Guid.NewGuid():N}");
+        var sourceA = Path.Combine(tempDir, "in-a");
+        var sourceB = Path.Combine(tempDir, "in-b");
+        var targetDir = Path.Combine(tempDir, "docs");
+        Directory.CreateDirectory(sourceA);
+        Directory.CreateDirectory(sourceB);
+        Directory.CreateDirectory(targetDir);
+
+        try
+        {
+            File.WriteAllText(Path.Combine(targetDir, "relatorio.pdf"), "existente-0");
+            File.WriteAllText(Path.Combine(targetDir, "relatorio (1).pdf"), "existente-1");
+            File.WriteAllText(Path.Combine(targetDir, "README"), "readme-0");
+
+            CreateReadyFile(sourceA, "relatorio.pdf", "novo-a");
+            CreateReadyFile(sourceB, "relatorio.pdf", "novo-b");
+            CreateReadyFile(sourceA, "README", "readme-novo");
+
+            var logs = new List<string>();
+            var organizer = new Organizer(CreateMemoryLogger(logs));
+            var settings = new WatcherSettings
+            {
+                Folders =
+                [
+                    new WatchedFolder { SourcePath = sourceA, DefaultTargetPath = targetDir },
+                    new WatchedFolder { SourcePath = sourceB, DefaultTargetPath = targetDir }
+                ]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            Assert.Equal("existente-0", File.ReadAllText(Path.Combine(targetDir, "relatorio.pdf")));
+            Assert.Equal("existente-1", File.ReadAllText(Path.Combine(targetDir, "relatorio (1).pdf")));
+            Assert.Equal("novo-a", File.ReadAllText(Path.Combine(targetDir, "relatorio (2).pdf")));
+            Assert.Equal("novo-b", File.ReadAllText(Path.Combine(targetDir, "relatorio (3).pdf")));
+            Assert.Equal("readme-novo", File.ReadAllText(Path.Combine(targetDir, "README (1)")));
+            Assert.DoesNotContain(logs, line => line.Contains("[WARN]", StringComparison.Ordinal) || line.Contains("[ERROR]", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OrganizeOnce_ErrorOnOneFile_LogsRealReasonAndMovesRemainingFiles()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-per-file-err-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var okDir = Path.Combine(tempDir, "ok");
+        var blockingFileAsTargetDir = Path.Combine(tempDir, "not-a-directory");
+        Directory.CreateDirectory(sourceDir);
+        File.WriteAllText(blockingFileAsTargetDir, "bloqueia criacao de pasta");
+
+        try
+        {
+            // Múltiplos arquivos .bad e .ok garantem erro antes de vários .ok independentemente da ordem do filesystem.
+            for (int i = 0; i < 15; i++)
+            {
+                CreateReadyFile(sourceDir, $"falha_{i:D2}.bad");
+                CreateReadyFile(sourceDir, $"valido_{i:D2}.ok");
+            }
+
+            var logs = new List<string>();
+            var organizer = new Organizer(CreateMemoryLogger(logs));
+            var settings = new WatcherSettings
+            {
+                Folders =
+                [
+                    new WatchedFolder
+                    {
+                        SourcePath = sourceDir,
+                        DefaultTargetPath = okDir,
+                        Targets =
+                        [
+                            new TargetFolder { TargetPath = blockingFileAsTargetDir, Extensions = [".bad"] }
+                        ]
+                    }
+                ]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            for (int i = 0; i < 15; i++)
+            {
+                Assert.True(File.Exists(Path.Combine(okDir, $"valido_{i:D2}.ok")));
+                Assert.True(File.Exists(Path.Combine(sourceDir, $"falha_{i:D2}.bad")));
+            }
+
+            Assert.Contains(logs, line => line.Contains("falha_", StringComparison.Ordinal) && line.Contains("[WARN]", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs, line => line.Contains("disco pode ter sido removido", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OrganizeOnce_SkipsHiddenSystemAndDotfiles()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-hidden-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            CreateReadyFile(sourceDir, ".directory");
+            CreateReadyFile(sourceDir, ".env");
+            CreateReadyFile(sourceDir, "visivel.txt");
+
+            string? desktopIni = null;
+            if (OperatingSystem.IsWindows())
+            {
+                desktopIni = CreateReadyFile(sourceDir, "desktop.ini");
+                File.SetAttributes(desktopIni, FileAttributes.Hidden | FileAttributes.System);
+            }
+
+            var organizer = new Organizer(CreateMemoryLogger());
+            var settings = new WatcherSettings
+            {
+                Folders = [new WatchedFolder { SourcePath = sourceDir, DefaultTargetPath = outDir }]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            Assert.True(File.Exists(Path.Combine(outDir, "visivel.txt")));
+            Assert.True(File.Exists(Path.Combine(sourceDir, ".directory")));
+            Assert.True(File.Exists(Path.Combine(sourceDir, ".env")));
+            Assert.False(File.Exists(Path.Combine(outDir, ".directory")));
+            Assert.False(File.Exists(Path.Combine(outDir, ".env")));
+
+            if (desktopIni is not null)
+            {
+                Assert.True(File.Exists(desktopIni));
+                Assert.False(File.Exists(Path.Combine(outDir, "desktop.ini")));
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OrganizeOnce_TargetSameAsSource_DoesNotMoveOrRename()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-same-dir-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "downloads");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            CreateReadyFile(sourceDir, "solto.bin");
+            CreateReadyFile(sourceDir, "manter.pdf");
+
+            var organizer = new Organizer(CreateMemoryLogger());
+            var settings = new WatcherSettings
+            {
+                Folders =
+                [
+                    new WatchedFolder
+                    {
+                        SourcePath = sourceDir,
+                        DefaultTargetPath = sourceDir + Path.DirectorySeparatorChar,
+                        Targets =
+                        [
+                            new TargetFolder
+                            {
+                                TargetPath = Path.Combine(sourceDir, "sub", ".."),
+                                Extensions = [".pdf"]
+                            }
+                        ]
+                    }
+                ]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            var remaining = Directory.GetFiles(sourceDir)
+                .Select(Path.GetFileName)
+                .OfType<string>()
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+
+            Assert.Equal(["manter.pdf", "solto.bin"], remaining);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OrganizeOnce_SkipsRecentFilesWithinAgeLimit()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-mtime-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            var recentFile = Path.Combine(sourceDir, "baixando.iso");
+            File.WriteAllText(recentFile, "parcial");
+            File.SetLastWriteTimeUtc(recentFile, DateTime.UtcNow.AddSeconds(-30));
+
+            var readyFile = Path.Combine(sourceDir, "pronto.iso");
+            File.WriteAllText(readyFile, "completo");
+            File.SetLastWriteTimeUtc(readyFile, DateTime.UtcNow.AddSeconds(-70));
+
+            var organizer = new Organizer(CreateMemoryLogger());
+            var settings = new WatcherSettings
+            {
+                Folders = [new WatchedFolder { SourcePath = sourceDir, DefaultTargetPath = outDir }]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            Assert.True(File.Exists(recentFile));
+            Assert.False(File.Exists(Path.Combine(outDir, "baixando.iso")));
+            Assert.True(File.Exists(Path.Combine(outDir, "pronto.iso")));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OrganizeOnce_SkipsTemporaryDownloadExtensions()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-temp-ext-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(sourceDir);
+
+        string[] tempFiles =
+        [
+            "chrome.crdownload",
+            "firefox.part",
+            "generico.tmp",
+            "opera.opdownload",
+            "safari.download",
+            "torrent.!qB",
+            "aria.aria2"
+        ];
+
+        try
+        {
+            foreach (var name in tempFiles)
+            {
+                CreateReadyFile(sourceDir, name);
+            }
+
+            CreateReadyFile(sourceDir, "pronto.txt");
+
+            var organizer = new Organizer(CreateMemoryLogger());
+            var settings = new WatcherSettings
+            {
+                Folders = [new WatchedFolder { SourcePath = sourceDir, DefaultTargetPath = outDir }]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            Assert.True(File.Exists(Path.Combine(outDir, "pronto.txt")));
+            foreach (var name in tempFiles)
+            {
+                Assert.True(File.Exists(Path.Combine(sourceDir, name)), $"Temporário '{name}' não deveria ter sido movido.");
+                Assert.False(File.Exists(Path.Combine(outDir, name)));
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OrganizeOnce_SkipsFileWithTemporarySibling()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-sibling-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            // Firefox placeholder (0 byte) + .part
+            CreateReadyFile(sourceDir, "pacote.zip", string.Empty);
+            CreateReadyFile(sourceDir, "pacote.zip.part", "parcial");
+
+            // aria2 arquivo real + arquivo de controle .aria2
+            CreateReadyFile(sourceDir, "imagem.iso", "parcial");
+            CreateReadyFile(sourceDir, "imagem.iso.aria2", "controle");
+
+            // qBittorrent case-sensitive no Linux (.!qB)
+            CreateReadyFile(sourceDir, "filme.mkv", "parcial");
+            CreateReadyFile(sourceDir, "filme.mkv.!qB", "parcial");
+
+            // Arquivo sem irmão temporário deve ser movido normalmente
+            CreateReadyFile(sourceDir, "completo.zip", "ok");
+
+            var organizer = new Organizer(CreateMemoryLogger());
+            var settings = new WatcherSettings
+            {
+                Folders = [new WatchedFolder { SourcePath = sourceDir, DefaultTargetPath = outDir }]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            Assert.True(File.Exists(Path.Combine(outDir, "completo.zip")));
+            Assert.True(File.Exists(Path.Combine(sourceDir, "pacote.zip")));
+            Assert.True(File.Exists(Path.Combine(sourceDir, "imagem.iso")));
+            Assert.True(File.Exists(Path.Combine(sourceDir, "filme.mkv")));
+            Assert.False(File.Exists(Path.Combine(outDir, "pacote.zip")));
+            Assert.False(File.Exists(Path.Combine(outDir, "imagem.iso")));
+            Assert.False(File.Exists(Path.Combine(outDir, "filme.mkv")));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

@@ -4,6 +4,33 @@ namespace download_redirector.Services;
 
 public sealed class Organizer
 {
+    /// <summary>
+    /// Tempo mínimo sem modificação antes de mover um arquivo, evitando mover downloads em andamento (Windows e Linux).
+    /// </summary>
+    public static readonly TimeSpan RecentFileAgeLimit = TimeSpan.FromSeconds(60);
+
+    private static readonly EnumerationOptions FileEnumerationOptions = new()
+    {
+        AttributesToSkip = FileAttributes.Hidden | FileAttributes.System
+    };
+
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static readonly string[] TemporaryExtensions =
+    [
+        ".crdownload",
+        ".part",
+        ".tmp",
+        ".opdownload",
+        ".download",
+        ".!qb",
+        ".aria2"
+    ];
+
+    private static readonly HashSet<string> TemporaryExtensionSet =
+        new(TemporaryExtensions, StringComparer.OrdinalIgnoreCase);
+
     private readonly AppLogger _logger;
     private readonly Lock _wakeLock = new();
     private CancellationTokenSource? _wakeCts;
@@ -123,109 +150,199 @@ public sealed class Organizer
                 continue;
             }
 
-            try
-            {
-                var sourcePath = Environment.ExpandEnvironmentVariables(folder.SourcePath);
-                var defaultTargetPath = string.IsNullOrWhiteSpace(folder.DefaultTargetPath)
-                    ? Path.Combine(sourcePath, "Outros")
-                    : Environment.ExpandEnvironmentVariables(folder.DefaultTargetPath);
+            OrganizeFolder(folder);
+        }
+    }
 
+    private void OrganizeFolder(WatchedFolder folder)
+    {
+        try
+        {
+            var sourcePath = Environment.ExpandEnvironmentVariables(folder.SourcePath);
+            var defaultTargetPath = string.IsNullOrWhiteSpace(folder.DefaultTargetPath)
+                ? Path.Combine(sourcePath, "Outros")
+                : Environment.ExpandEnvironmentVariables(folder.DefaultTargetPath);
+
+            if (OperatingSystem.IsWindows())
+            {
                 var root = Path.GetPathRoot(sourcePath);
-                if (!string.IsNullOrEmpty(root))
+                if (!string.IsNullOrEmpty(root) && root.Length >= 2 && root[1] == ':')
                 {
                     var driveInfo = new DriveInfo(root);
                     if (driveInfo.DriveType == DriveType.Removable && !driveInfo.IsReady)
                     {
                         _logger.Warn($"Disco removível não está pronto ou desconectado: {root}");
-                        continue;
+                        return;
                     }
                 }
+            }
 
-                if (!Directory.Exists(sourcePath))
+            if (!Directory.Exists(sourcePath))
+            {
+                _logger.Warn($"Pasta monitorada não encontrada: {sourcePath}");
+                return;
+            }
+
+            var normalizedSourceDir = NormalizeDirectoryPath(sourcePath);
+            var targetCache = BuildTargetCache(folder.Targets);
+            var files = Directory.EnumerateFiles(sourcePath, "*", FileEnumerationOptions).ToList();
+            var existingNames = new HashSet<string>(
+                files.Select(Path.GetFileName).OfType<string>(),
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (var file in files)
+            {
+                try
                 {
-                    _logger.Warn($"Pasta monitorada não encontrada: {sourcePath}");
+                    ProcessFile(file, normalizedSourceDir, defaultTargetPath, targetCache, existingNames);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.Warn($"Não foi possível mover '{Path.GetFileName(file)}': {ex.Message}");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"Erro inesperado ao processar '{Path.GetFileName(file)}'.", ex);
+                }
+            }
+        }
+        catch (DirectoryNotFoundException ex)
+        {
+            _logger.Warn($"Diretório inacessível durante a varredura ({folder.SourcePath}): {ex.Message}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.Warn($"Erro ao acessar a pasta '{folder.SourcePath}': {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Erro inesperado ao organizar a pasta: {folder.SourcePath}", ex);
+        }
+    }
+
+    private void ProcessFile(
+        string file,
+        string normalizedSourceDir,
+        string defaultTargetPath,
+        List<(string TargetPath, HashSet<string> Extensions)> targetCache,
+        HashSet<string> existingNames)
+    {
+        var fileName = Path.GetFileName(file);
+        if (string.IsNullOrEmpty(fileName) || fileName.StartsWith('.'))
+        {
+            return;
+        }
+
+        var extension = Path.GetExtension(file);
+        if (TemporaryExtensionSet.Contains(extension) || HasTemporarySibling(file, fileName, existingNames))
+        {
+            return;
+        }
+
+        var fileInfo = new FileInfo(file);
+        if (!fileInfo.Exists || DateTime.UtcNow - fileInfo.LastWriteTimeUtc < RecentFileAgeLimit)
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsWindows() && IsFileLocked(file))
+        {
+            return;
+        }
+
+        string targetDirectoryPath = defaultTargetPath;
+        foreach (var target in targetCache)
+        {
+            if (target.Extensions.Contains(extension))
+            {
+                targetDirectoryPath = target.TargetPath;
+                break;
+            }
+        }
+
+        var normalizedTargetDir = NormalizeDirectoryPath(targetDirectoryPath);
+        if (string.Equals(normalizedSourceDir, normalizedTargetDir, PathComparison))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(normalizedTargetDir);
+        var targetFilePath = ResolveUniqueTargetPath(normalizedTargetDir, fileName);
+
+        File.Move(file, targetFilePath, overwrite: false);
+        _logger.Info($"Arquivo movido: {fileName} -> {targetFilePath}");
+    }
+
+    private static List<(string TargetPath, HashSet<string> Extensions)> BuildTargetCache(List<TargetFolder>? targets)
+    {
+        var cache = new List<(string TargetPath, HashSet<string> Extensions)>();
+        if (targets is null)
+        {
+            return cache;
+        }
+
+        foreach (var target in targets)
+        {
+            if (target is null || string.IsNullOrWhiteSpace(target.TargetPath) || target.Extensions is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in target.Extensions)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                {
                     continue;
                 }
 
-                var targetCache = new List<(string TargetPath, List<string> Extensions)>();
-                if (folder.Targets is not null)
-                {
-                    foreach (var target in folder.Targets)
-                    {
-                        if (target is null || string.IsNullOrWhiteSpace(target.TargetPath) || target.Extensions is not { Count: > 0 })
-                        {
-                            continue;
-                        }
-
-                        var validExtensions = target.Extensions
-                            .Where(static e => !string.IsNullOrWhiteSpace(e))
-                            .Select(static e => e.Trim().ToLowerInvariant())
-                            .ToList();
-
-                        if (validExtensions.Count > 0)
-                        {
-                            targetCache.Add((
-                                Environment.ExpandEnvironmentVariables(target.TargetPath),
-                                validExtensions));
-                        }
-                    }
-                }
-
-                foreach (var file in Directory.EnumerateFiles(sourcePath))
-                {
-                    var extension = Path.GetExtension(file).ToLowerInvariant();
-                    var fileName = Path.GetFileName(file);
-
-                    if (extension is ".crdownload" or ".part" or ".tmp")
-                    {
-                        continue;
-                    }
-
-                    if (IsFileLocked(file))
-                    {
-                        continue;
-                    }
-
-                    string targetDirectoryPath = defaultTargetPath;
-                    foreach (var target in targetCache)
-                    {
-                        if (target.Extensions.Contains(extension))
-                        {
-                            targetDirectoryPath = target.TargetPath;
-                            break;
-                        }
-                    }
-
-                    var targetFilePath = Path.Combine(targetDirectoryPath, fileName);
-
-                    if (!Directory.Exists(targetDirectoryPath))
-                    {
-                        Directory.CreateDirectory(targetDirectoryPath);
-                    }
-
-                    if (File.Exists(targetFilePath))
-                    {
-                        var fileNameWithoutExt = Path.GetFileNameWithoutExtension(file);
-                        targetFilePath = Path.Combine(
-                            targetDirectoryPath,
-                            $"{fileNameWithoutExt}_{DateTime.Now:yyyyMMddHHmmss}{extension}");
-                    }
-
-                    File.Move(file, targetFilePath);
-                    _logger.Info($"Arquivo movido: {fileName} -> {targetDirectoryPath}");
-                }
+                var trimmed = raw.Trim();
+                extensions.Add(trimmed.StartsWith('.') ? trimmed : "." + trimmed);
             }
-            catch (DirectoryNotFoundException ex)
+
+            if (extensions.Count > 0)
             {
-                _logger.Warn($"Diretório desconectado durante a varredura ({folder.SourcePath}): {ex.Message}");
+                cache.Add((Environment.ExpandEnvironmentVariables(target.TargetPath), extensions));
             }
-            catch (IOException ex)
+        }
+
+        return cache;
+    }
+
+    private static bool HasTemporarySibling(string filePath, string fileName, HashSet<string> existingNames)
+    {
+        foreach (var suffix in TemporaryExtensions)
+        {
+            if (existingNames.Contains(fileName + suffix) ||
+                (OperatingSystem.IsWindows() && File.Exists(filePath + suffix)))
             {
-                _logger.Warn($"Erro de I/O na pasta ({folder.SourcePath}): {ex.Message}");
+                return true;
             }
-            catch (Exception ex)
+        }
+
+        return false;
+    }
+
+    private static string NormalizeDirectoryPath(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static string ResolveUniqueTargetPath(string targetDirectoryPath, string fileName)
+    {
+        var candidate = Path.Combine(targetDirectoryPath, fileName);
+        if (!File.Exists(candidate) && !Directory.Exists(candidate))
+        {
+            return candidate;
+        }
+
+        var nameWithoutExt = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+
+        for (int counter = 1; ; counter++)
+        {
+            candidate = Path.Combine(targetDirectoryPath, $"{nameWithoutExt} ({counter}){extension}");
+            if (!File.Exists(candidate) && !Directory.Exists(candidate))
             {
-                _logger.Error($"Erro inesperado ao organizar a pasta: {folder.SourcePath}", ex);
+                return candidate;
             }
         }
     }
