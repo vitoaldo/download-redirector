@@ -65,9 +65,7 @@ internal static class Program
         {
             try
             {
-                var settings = explicitConfig
-                    ? configStore.Load()
-                    : configStore.LoadOrInitialize();
+                var settings = configStore.Load()!;
                 organizer.OrganizeOnce(settings);
                 return 0;
             }
@@ -93,7 +91,7 @@ internal static class Program
 
         try
         {
-            await organizer.RunAsync(configStore.LoadForCycle, cts.Token);
+            await organizer.RunAsync(() => configStore.Load(fallbackToLastValid: true), cts.Token);
             return 0;
         }
         catch (Exception ex)

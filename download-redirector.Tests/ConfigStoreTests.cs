@@ -26,10 +26,9 @@ public sealed class ConfigStoreTests
                 configPath: configPath,
                 legacyConfigPath: missingLegacy,
                 logger: CreateMemoryLogger(logs),
-                homeOverride: fakeHome,
-                xdgConfigHomeOverride: fakeXdgConfig);
+                homeOverride: fakeHome);
 
-            var settings = store.LoadOrInitialize();
+            var settings = store.Load()!;
 
             Assert.True(File.Exists(configPath));
             Assert.Equal(WatcherSettings.DefaultIntervalMinutes, settings.ExecutionIntervalMinutes);
@@ -39,7 +38,7 @@ public sealed class ConfigStoreTests
             Assert.NotEmpty(settings.Folders[0].Targets);
 
             // Arquivo gravado deve ser JSON válido e recarregável
-            var reloaded = store.Load();
+            var reloaded = store.Load()!;
             Assert.Equal(settings.Folders[0].SourcePath, reloaded.Folders[0].SourcePath);
         }
         finally
@@ -85,15 +84,15 @@ public sealed class ConfigStoreTests
             // 5. GetDefaultDownloadsDirectory respeita user-dirs.dirs no Linux
             if (!OperatingSystem.IsWindows())
             {
-                var xdgConfig = Path.Combine(tempDir, "xdg");
-                Directory.CreateDirectory(xdgConfig);
+                var dotConfig = Path.Combine(fakeHome, ".config");
+                Directory.CreateDirectory(dotConfig);
                 File.WriteAllText(
-                    Path.Combine(xdgConfig, "user-dirs.dirs"),
-                    "XDG_DOWNLOAD_DIR=\"$HOME/Transferencias\"\n");
+                    Path.Combine(dotConfig, "user-dirs.dirs"),
+                    "XDG_DOWNLOAD_DIR=\"$HOME/Transferências\"\n");
 
                 Assert.Equal(
-                    Path.Combine(fakeHome, "Transferencias"),
-                    ConfigStore.GetDefaultDownloadsDirectory(fakeHome, xdgConfig));
+                    Path.Combine(fakeHome, "Transferências"),
+                    ConfigStore.GetDefaultDownloadsDirectory(fakeHome));
             }
         }
         finally
@@ -137,7 +136,7 @@ public sealed class ConfigStoreTests
             var store = new ConfigStore(configPath, legacyPath, logger: CreateMemoryLogger(logs));
 
             // 1. Primeira carga migra o legado e preserva o arquivo antigo
-            var migrated = store.LoadOrInitialize();
+            var migrated = store.Load()!;
 
             Assert.True(File.Exists(configPath));
             Assert.True(File.Exists(legacyPath));
@@ -150,7 +149,7 @@ public sealed class ConfigStoreTests
             File.WriteAllText(legacyPath, """{ "ExecutionIntervalMinutes": 99, "Folders": [] }""");
 
             var store2 = new ConfigStore(configPath, legacyPath, logger: CreateMemoryLogger());
-            var existing = store2.LoadOrInitialize();
+            var existing = store2.Load()!;
 
             Assert.Equal(7, existing.ExecutionIntervalMinutes);
             Assert.Equal(customSource, existing.Folders[0].SourcePath);
@@ -175,15 +174,6 @@ public sealed class ConfigStoreTests
 
         Assert.True(ConfigStore.TryResolvePath(@"~\Downloads\Docs", out var tildeBackslash, out _, fakeHome));
         Assert.Equal(Path.Combine(fakeHome, "Downloads", "Docs"), tildeBackslash);
-
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.True(ConfigStore.TryResolvePath("$HOME/Downloads", out var dollarHome, out _, fakeHome));
-            Assert.Equal(Path.Combine(fakeHome, "Downloads"), dollarHome);
-
-            Assert.True(ConfigStore.TryResolvePath("${HOME}/Downloads", out var bracedHome, out _, fakeHome));
-            Assert.Equal(Path.Combine(fakeHome, "Downloads"), bracedHome);
-        }
 
         string[] invalidPaths =
         [
@@ -279,17 +269,16 @@ public sealed class ConfigStoreTests
                 Folders = [new WatchedFolder { SourcePath = sourceDir }]
             });
 
-            var first = store.LoadForCycle();
+            var first = store.Load(fallbackToLastValid: true);
             Assert.NotNull(first);
             Assert.Equal(12, first!.ExecutionIntervalMinutes);
 
             // Corrompe JSON no disco
             const string brokenJson = "{ \"ExecutionIntervalMinutes\": 12, ";
             File.WriteAllText(configPath, brokenJson);
-            File.SetLastWriteTimeUtc(configPath, DateTime.UtcNow.AddSeconds(2));
 
-            var duringError1 = store.LoadForCycle();
-            var duringError2 = store.LoadForCycle();
+            var duringError1 = store.Load(fallbackToLastValid: true);
+            var duringError2 = store.Load(fallbackToLastValid: true);
 
             Assert.NotNull(duringError1);
             Assert.Equal(12, duringError1!.ExecutionIntervalMinutes);
@@ -304,9 +293,8 @@ public sealed class ConfigStoreTests
                   "Folders": [{ "SourcePath": {{JsonSerializer.Serialize(sourceDir)}} }]
                 }
                 """);
-            File.SetLastWriteTimeUtc(configPath, DateTime.UtcNow.AddSeconds(4));
 
-            var recovered = store.LoadForCycle();
+            var recovered = store.Load(fallbackToLastValid: true);
             Assert.NotNull(recovered);
             Assert.Equal(5, recovered!.ExecutionIntervalMinutes);
         }
@@ -332,8 +320,46 @@ public sealed class ConfigStoreTests
 
             var store = new ConfigStore(configPath, legacyPath, logger: CreateMemoryLogger());
 
-            Assert.ThrowsAny<JsonException>(() => store.LoadOrInitialize());
+            Assert.ThrowsAny<JsonException>(() => store.Load());
             Assert.Equal(broken, File.ReadAllText(configPath));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Save_PreservesAccentedPortuguesePathsWithoutUnicodeEscapes()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-cfg-utf8-{Guid.NewGuid():N}");
+        var configPath = Path.Combine(tempDir, "config.json");
+        var sourceDir = Path.Combine(tempDir, "Transferências");
+        var musicDir = Path.Combine(tempDir, "Músicas");
+        var actionDir = Path.Combine(tempDir, "Ação");
+
+        try
+        {
+            var store = new ConfigStore(configPath, initializeIfMissing: false, logger: CreateMemoryLogger());
+            store.Save(new WatcherSettings
+            {
+                ExecutionIntervalMinutes = 10,
+                Folders =
+                [
+                    new WatchedFolder
+                    {
+                        SourcePath = sourceDir,
+                        DefaultTargetPath = actionDir,
+                        Targets = [new TargetFolder { TargetPath = musicDir, Extensions = [".mp3"] }]
+                    }
+                ]
+            });
+
+            var rawJson = File.ReadAllText(configPath);
+            Assert.Contains("Transferências", rawJson, StringComparison.Ordinal);
+            Assert.Contains("Músicas", rawJson, StringComparison.Ordinal);
+            Assert.Contains("Ação", rawJson, StringComparison.Ordinal);
+            Assert.DoesNotContain(@"\u00", rawJson, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

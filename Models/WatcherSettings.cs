@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -93,4 +94,11 @@ public sealed class TargetFolder
     AllowTrailingCommas = true,
     PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(WatcherSettings))]
-internal partial class AppJsonContext : JsonSerializerContext;
+internal partial class AppJsonContext : JsonSerializerContext
+{
+    public static AppJsonContext WriteContext { get; } = new(new JsonSerializerOptions
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    });
+}

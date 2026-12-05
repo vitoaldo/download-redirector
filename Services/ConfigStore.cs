@@ -1,166 +1,76 @@
-using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using download_redirector.Models;
 
 namespace download_redirector.Services;
 
-public sealed partial class ConfigStore
+public sealed class ConfigStore
 {
     private readonly AppLogger? _logger;
     private readonly string? _legacyConfigPath;
     private readonly bool _initializeIfMissing;
     private readonly string? _homeOverride;
-    private readonly string? _xdgConfigHomeOverride;
     private readonly Lock _sync = new();
 
     private WatcherSettings? _lastValidSettings;
-    private (DateTime WriteTimeUtc, long Length)? _cachedStamp;
-    private (DateTime WriteTimeUtc, long Length)? _lastErrorStamp;
-    private bool _missingLogged;
+    private string? _lastError;
 
     public string ConfigPath { get; }
-
-    [GeneratedRegex(@"\$(?:\{(?<name>[A-Za-z_][A-Za-z0-9_]*)\}|(?<name>[A-Za-z_][A-Za-z0-9_]*))")]
-    private static partial Regex UnixEnvVarRegex();
 
     public ConfigStore(
         string? configPath = null,
         string? legacyConfigPath = null,
         bool initializeIfMissing = true,
         AppLogger? logger = null,
-        string? homeOverride = null,
-        string? xdgConfigHomeOverride = null)
+        string? homeOverride = null)
     {
         _homeOverride = homeOverride;
-        _xdgConfigHomeOverride = xdgConfigHomeOverride;
         _initializeIfMissing = initializeIfMissing;
         _logger = logger;
 
-        bool usingDefaultPath = string.IsNullOrWhiteSpace(configPath);
-        ConfigPath = usingDefaultPath
-            ? GetDefaultConfigPath(homeOverride, xdgConfigHomeOverride)
-            : Path.GetFullPath(configPath!);
-
-        _legacyConfigPath = legacyConfigPath
-            ?? (usingDefaultPath ? Path.Combine(AppContext.BaseDirectory, "appsettings.json") : null);
+        bool useDefault = string.IsNullOrWhiteSpace(configPath);
+        ConfigPath = useDefault ? GetDefaultConfigPath(homeOverride) : Path.GetFullPath(configPath!);
+        _legacyConfigPath = legacyConfigPath ?? (useDefault ? Path.Combine(AppContext.BaseDirectory, "appsettings.json") : null);
     }
 
-    public WatcherSettings Load()
-    {
-        if (!File.Exists(ConfigPath))
-        {
-            throw new FileNotFoundException($"Arquivo de configuração não encontrado: {ConfigPath}", ConfigPath);
-        }
-
-        var json = File.ReadAllText(ConfigPath);
-        var settings = WatcherSettings.FromJson(json);
-
-        lock (_sync)
-        {
-            UpdateCacheLocked(settings);
-        }
-
-        return settings;
-    }
-
-    public WatcherSettings LoadOrInitialize()
-    {
-        if (File.Exists(ConfigPath))
-        {
-            return Load();
-        }
-
-        if (!string.IsNullOrWhiteSpace(_legacyConfigPath) && File.Exists(_legacyConfigPath))
-        {
-            var legacyJson = File.ReadAllText(_legacyConfigPath);
-            var migrated = WatcherSettings.FromJson(legacyJson);
-            WriteAtomically(ConfigPath, migrated);
-
-            lock (_sync)
-            {
-                UpdateCacheLocked(migrated);
-            }
-
-            _logger?.Info($"Configuração migrada de '{_legacyConfigPath}' para '{ConfigPath}' (arquivo antigo preservado).");
-            return migrated;
-        }
-
-        var defaults = CreateDefaultSettings(_homeOverride, _xdgConfigHomeOverride);
-        WriteAtomically(ConfigPath, defaults);
-
-        lock (_sync)
-        {
-            UpdateCacheLocked(defaults);
-        }
-
-        _logger?.Info($"Configuração padrão criada em '{ConfigPath}'.");
-        return defaults;
-    }
-
-    /// <summary>
-    /// Carrega configurações para um ciclo do daemon usando cache por mtime/tamanho.
-    /// Se o arquivo no disco ficar inválido, registra o erro uma vez, nunca sobrescreve
-    /// o arquivo e mantém a última configuração válida em memória (ou null se nunca carregou).
-    /// </summary>
-    public WatcherSettings? LoadForCycle()
+    public WatcherSettings? Load(bool fallbackToLastValid = false)
     {
         lock (_sync)
         {
-            if (_lastValidSettings is null && _initializeIfMissing && !File.Exists(ConfigPath))
-            {
-                try
-                {
-                    return LoadOrInitialize();
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Error($"Falha ao inicializar configuração em '{ConfigPath}'.", ex);
-                    return null;
-                }
-            }
-
-            var fileInfo = new FileInfo(ConfigPath);
-            if (!fileInfo.Exists)
-            {
-                if (!_missingLogged)
-                {
-                    _missingLogged = true;
-                    _logger?.Warn(_lastValidSettings is not null
-                        ? $"Arquivo de configuração não encontrado em '{ConfigPath}'; mantendo última configuração válida em memória."
-                        : $"Arquivo de configuração não encontrado em '{ConfigPath}'; ciclo pulado.");
-                }
-
-                return _lastValidSettings;
-            }
-
-            _missingLogged = false;
-            var currentStamp = (fileInfo.LastWriteTimeUtc, fileInfo.Length);
-
-            if (_lastValidSettings is not null && _cachedStamp == currentStamp)
-            {
-                return _lastValidSettings;
-            }
-
             try
             {
-                var json = File.ReadAllText(ConfigPath);
-                var settings = WatcherSettings.FromJson(json);
+                WatcherSettings settings;
+                if (File.Exists(ConfigPath))
+                {
+                    settings = WatcherSettings.FromJson(File.ReadAllText(ConfigPath));
+                }
+                else if (!_initializeIfMissing || _lastValidSettings is not null)
+                {
+                    throw new FileNotFoundException($"Arquivo de configuração não encontrado: {ConfigPath}", ConfigPath);
+                }
+                else if (!string.IsNullOrWhiteSpace(_legacyConfigPath) && File.Exists(_legacyConfigPath))
+                {
+                    settings = WatcherSettings.FromJson(File.ReadAllText(_legacyConfigPath));
+                    WriteAtomically(settings);
+                    _logger?.Info($"Configuração migrada de '{_legacyConfigPath}' para '{ConfigPath}' (arquivo antigo preservado).");
+                }
+                else
+                {
+                    settings = CreateDefaultSettings(_homeOverride);
+                    WriteAtomically(settings);
+                    _logger?.Info($"Configuração padrão criada em '{ConfigPath}'.");
+                }
+
                 _lastValidSettings = settings;
-                _cachedStamp = currentStamp;
-                _lastErrorStamp = null;
+                _lastError = null;
                 return settings;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (fallbackToLastValid)
             {
-                if (_lastErrorStamp != currentStamp)
+                if (!string.Equals(_lastError, ex.Message, StringComparison.Ordinal))
                 {
-                    _lastErrorStamp = currentStamp;
-                    _logger?.Error(
-                        _lastValidSettings is not null
-                            ? $"Configuração inválida em '{ConfigPath}'; mantendo última configuração válida em memória sem sobrescrever o arquivo."
-                            : $"Configuração inválida em '{ConfigPath}'; ciclo pulado sem sobrescrever o arquivo.",
-                        ex);
+                    _lastError = ex.Message;
+                    var action = _lastValidSettings is not null ? "mantendo última configuração válida" : "ciclo pulado";
+                    _logger?.Error($"Configuração inválida em '{ConfigPath}'; {action} sem sobrescrever o arquivo.", ex);
                 }
 
                 return _lastValidSettings;
@@ -174,33 +84,24 @@ public sealed partial class ConfigStore
 
         var errors = Validate(settings, _homeOverride);
         if (errors.Count > 0)
-        {
             throw new InvalidOperationException("Configuração inválida: " + string.Join(" ", errors));
-        }
 
-        WriteAtomically(ConfigPath, settings);
+        WriteAtomically(settings);
 
         lock (_sync)
         {
-            UpdateCacheLocked(settings);
+            _lastValidSettings = settings;
+            _lastError = null;
         }
     }
 
     public static IReadOnlyList<string> Validate(WatcherSettings settings, string? homeOverride = null)
     {
         var errors = new List<string>();
-        if (settings is null)
-        {
-            errors.Add("Configuração nula.");
-            return errors;
-        }
+        if (settings is null) { errors.Add("Configuração nula."); return errors; }
 
-        if (settings.ExecutionIntervalMinutes < WatcherSettings.MinIntervalMinutes ||
-            settings.ExecutionIntervalMinutes > WatcherSettings.MaxIntervalMinutes)
-        {
-            errors.Add(
-                $"O intervalo deve ficar entre {WatcherSettings.MinIntervalMinutes} e {WatcherSettings.MaxIntervalMinutes} minutos.");
-        }
+        if (settings.ExecutionIntervalMinutes is < WatcherSettings.MinIntervalMinutes or > WatcherSettings.MaxIntervalMinutes)
+            errors.Add($"O intervalo deve ficar entre {WatcherSettings.MinIntervalMinutes} e {WatcherSettings.MaxIntervalMinutes} minutos.");
 
         if (settings.Folders is not { Count: > 0 })
         {
@@ -208,116 +109,65 @@ public sealed partial class ConfigStore
             return errors;
         }
 
+        void CheckPath(string? path, string label)
+        {
+            if (!TryResolvePath(path, out _, out var err, homeOverride))
+                errors.Add($"{label}: {err}");
+        }
+
         for (int i = 0; i < settings.Folders.Count; i++)
         {
             var folder = settings.Folders[i];
-            int folderNum = i + 1;
-            if (folder is null)
-            {
-                errors.Add($"Pasta #{folderNum}: entrada nula.");
-                continue;
-            }
+            int n = i + 1;
+            if (folder is null) { errors.Add($"Pasta #{n}: entrada nula."); continue; }
 
-            if (!TryResolvePath(folder.SourcePath, out _, out var sourceErr, homeOverride))
-            {
-                errors.Add($"Pasta #{folderNum} (Origem): {sourceErr}");
-            }
+            CheckPath(folder.SourcePath, $"Pasta #{n} (Origem)");
+            if (!string.IsNullOrWhiteSpace(folder.DefaultTargetPath))
+                CheckPath(folder.DefaultTargetPath, $"Pasta #{n} (Destino padrão)");
 
-            if (!string.IsNullOrWhiteSpace(folder.DefaultTargetPath) &&
-                !TryResolvePath(folder.DefaultTargetPath, out _, out var defaultErr, homeOverride))
-            {
-                errors.Add($"Pasta #{folderNum} (Destino padrão): {defaultErr}");
-            }
-
-            if (folder.Targets is null)
-            {
-                continue;
-            }
-
+            if (folder.Targets is null) continue;
             for (int j = 0; j < folder.Targets.Count; j++)
             {
                 var target = folder.Targets[j];
-                int ruleNum = j + 1;
-                if (target is null)
-                {
-                    errors.Add($"Pasta #{folderNum}, Regra #{ruleNum}: entrada nula.");
-                    continue;
-                }
+                int r = j + 1;
+                if (target is null) { errors.Add($"Pasta #{n}, Regra #{r}: entrada nula."); continue; }
 
-                if (!TryResolvePath(target.TargetPath, out _, out var targetErr, homeOverride))
-                {
-                    errors.Add($"Pasta #{folderNum}, Regra #{ruleNum} (Destino): {targetErr}");
-                }
-
+                CheckPath(target.TargetPath, $"Pasta #{n}, Regra #{r} (Destino)");
                 if (target.Extensions is null || !target.Extensions.Any(static e => !string.IsNullOrWhiteSpace(e)))
-                {
-                    errors.Add($"Pasta #{folderNum}, Regra #{ruleNum}: informe ao menos uma extensão.");
-                }
+                    errors.Add($"Pasta #{n}, Regra #{r}: informe ao menos uma extensão.");
             }
         }
 
         return errors;
     }
 
-    /// <summary>
-    /// Expande '~' e variáveis de ambiente e exige caminho totalmente qualificado.
-    /// Caminhos relativos são rejeitados para nunca resolver contra o diretório atual.
-    /// </summary>
-    public static bool TryResolvePath(
-        string? rawPath,
-        out string resolvedPath,
-        out string? error,
-        string? homeOverride = null)
+    /// <summary>Expande '~' e '%VAR%' e rejeita caminhos relativos.</summary>
+    public static bool TryResolvePath(string? rawPath, out string resolvedPath, out string? error, string? homeOverride = null)
     {
         resolvedPath = string.Empty;
         error = null;
+        static bool Fail(string message, out string? err) { err = message; return false; }
 
-        if (string.IsNullOrWhiteSpace(rawPath))
-        {
-            error = "caminho vazio.";
-            return false;
-        }
+        if (string.IsNullOrWhiteSpace(rawPath)) return Fail("caminho vazio.", out error);
 
         var path = rawPath.Trim();
-
-        if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
+        if (path.StartsWith('~'))
         {
-            var home = GetUserHomeDirectory(homeOverride);
+            if (path.Length > 1 && path[1] is not ('/' or '\\'))
+                return Fail($"caminho relativo ou prefixo '~' não suportado: '{rawPath}'. Use '~/' ou um caminho absoluto.", out error);
+
+            var home = ResolveHome(homeOverride);
             if (string.IsNullOrWhiteSpace(home) || !Path.IsPathFullyQualified(home))
-            {
-                error = "não foi possível resolver '~' porque a pasta do usuário está indisponível.";
-                return false;
-            }
+                return Fail("não foi possível resolver '~' porque a pasta do usuário está indisponível.", out error);
 
-            if (path.Length == 1)
-            {
-                path = home;
-            }
-            else
-            {
-                var relativePart = path[2..]
-                    .Replace('\\', Path.DirectorySeparatorChar)
-                    .Replace('/', Path.DirectorySeparatorChar);
-                path = Path.Combine(home, relativePart);
-            }
-        }
-        else if (path.StartsWith('~'))
-        {
-            error = $"caminho relativo ou prefixo '~' não suportado: '{rawPath}'. Use '~/' ou um caminho absoluto.";
-            return false;
+            path = path.Length == 1
+                ? home
+                : Path.Combine(home, path[2..].Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar));
         }
 
         path = Environment.ExpandEnvironmentVariables(path);
-        if (!OperatingSystem.IsWindows() && path.Contains('$', StringComparison.Ordinal))
-        {
-            path = ExpandUnixEnvVars(path, homeOverride);
-        }
-
         if (!Path.IsPathFullyQualified(path))
-        {
-            error = $"caminho relativo não permitido: '{rawPath}'. Use um caminho absoluto ou iniciado por '~/'.";
-            return false;
-        }
+            return Fail($"caminho relativo não permitido: '{rawPath}'. Use um caminho absoluto ou iniciado por '~/'.", out error);
 
         try
         {
@@ -326,167 +176,72 @@ public sealed partial class ConfigStore
         }
         catch (Exception ex)
         {
-            error = $"caminho inválido '{rawPath}': {ex.Message}";
-            return false;
+            return Fail($"caminho inválido '{rawPath}': {ex.Message}", out error);
         }
     }
 
-    public static string GetUserHomeDirectory(string? homeOverride = null)
-    {
-        if (!string.IsNullOrWhiteSpace(homeOverride))
-        {
-            return homeOverride;
-        }
+    public static string GetDefaultConfigPath(string? homeOverride = null) =>
+        OperatingSystem.IsWindows()
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) is { Length: > 0 } appData ? appData : ResolveHome(homeOverride),
+                "DownloadRedirector",
+                "config.json")
+            : Path.Combine(GetLinuxXdgConfigHome(homeOverride), "download-redirector", "config.json");
 
+    public static string GetDefaultDownloadsDirectory(string? homeOverride = null)
+    {
+        var home = ResolveHome(homeOverride);
         if (!OperatingSystem.IsWindows())
         {
-            var envHome = Environment.GetEnvironmentVariable("HOME");
-            if (!string.IsNullOrWhiteSpace(envHome) && Path.IsPathFullyQualified(envHome))
-            {
-                return envHome;
-            }
-        }
-
-        return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    }
-
-    public static string GetDefaultConfigPath(string? homeOverride = null, string? xdgConfigHomeOverride = null)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            var root = string.IsNullOrWhiteSpace(appData) ? GetUserHomeDirectory(homeOverride) : appData;
-            return Path.Combine(root, "DownloadRedirector", "config.json");
-        }
-
-        var configRoot = GetLinuxXdgConfigHome(homeOverride, xdgConfigHomeOverride);
-        return Path.Combine(configRoot, "download-redirector", "config.json");
-    }
-
-    public static string GetDefaultDownloadsDirectory(string? homeOverride = null, string? xdgConfigHomeOverride = null)
-    {
-        var home = GetUserHomeDirectory(homeOverride);
-        if (!OperatingSystem.IsWindows())
-        {
-            var xdgConfigDir = GetLinuxXdgConfigHome(homeOverride, xdgConfigHomeOverride);
-            var userDirsPath = Path.Combine(xdgConfigDir, "user-dirs.dirs");
-            var xdgDownloads = TryReadXdgDownloadDir(userDirsPath, home);
-            if (!string.IsNullOrWhiteSpace(xdgDownloads))
-            {
+            var userDirs = Path.Combine(GetLinuxXdgConfigHome(homeOverride), "user-dirs.dirs");
+            if (TryReadXdgDownloadDir(userDirs, home) is { Length: > 0 } xdgDownloads)
                 return xdgDownloads;
-            }
         }
 
         return Path.Combine(home, "Downloads");
     }
 
-    public static WatcherSettings CreateDefaultSettings(string? homeOverride = null, string? xdgConfigHomeOverride = null)
+    public static WatcherSettings CreateDefaultSettings(string? homeOverride = null)
     {
-        var downloads = GetDefaultDownloadsDirectory(homeOverride, xdgConfigHomeOverride);
-        List<string> executableExtensions = OperatingSystem.IsWindows()
-            ? [".exe", ".msi", ".bat", ".cmd", ".ps1"]
-            : [".AppImage", ".deb", ".rpm", ".flatpakref", ".sh"];
+        var downloads = GetDefaultDownloadsDirectory(homeOverride);
+        (string Folder, string[] Extensions)[] rules =
+        [
+            ("Documentos", [".txt", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv"]),
+            ("Videos", [".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm"]),
+            ("Imagens", [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]),
+            ("Musicas", [".mp3", ".wav", ".flac", ".ogg", ".aac"]),
+            ("Executaveis", OperatingSystem.IsWindows() ? [".exe", ".msi", ".bat", ".cmd", ".ps1"] : [".AppImage", ".deb", ".rpm", ".flatpakref", ".sh"]),
+            ("Compactados", [".zip", ".rar", ".7z", ".tar", ".gz", ".xz", ".zst"]),
+            ("Codigos", [".cs", ".js", ".html", ".css", ".json", ".xml", ".py", ".cpp", ".c"]),
+            ("Isos_e_Imagens", [".iso", ".img", ".vdi", ".vmdk"])
+        ];
 
-        return new WatcherSettings
+        var folder = new WatchedFolder
         {
-            ExecutionIntervalMinutes = WatcherSettings.DefaultIntervalMinutes,
-            Folders =
-            [
-                new WatchedFolder
-                {
-                    SourcePath = downloads,
-                    DefaultTargetPath = Path.Combine(downloads, "Outros"),
-                    Targets =
-                    [
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Documentos"),
-                            Extensions = [".txt", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv"]
-                        },
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Videos"),
-                            Extensions = [".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm"]
-                        },
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Imagens"),
-                            Extensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
-                        },
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Musicas"),
-                            Extensions = [".mp3", ".wav", ".flac", ".ogg", ".aac"]
-                        },
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Executaveis"),
-                            Extensions = executableExtensions
-                        },
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Compactados"),
-                            Extensions = [".zip", ".rar", ".7z", ".tar", ".gz", ".xz", ".zst"]
-                        },
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Codigos"),
-                            Extensions = [".cs", ".js", ".html", ".css", ".json", ".xml", ".py", ".cpp", ".c"]
-                        },
-                        new TargetFolder
-                        {
-                            TargetPath = Path.Combine(downloads, "Isos_e_Imagens"),
-                            Extensions = [".iso", ".img", ".vdi", ".vmdk"]
-                        }
-                    ]
-                }
-            ]
+            SourcePath = downloads,
+            DefaultTargetPath = Path.Combine(downloads, "Outros"),
+            Targets = rules.Select(r => new TargetFolder { TargetPath = Path.Combine(downloads, r.Folder), Extensions = [.. r.Extensions] }).ToList()
         };
+
+        return new WatcherSettings { ExecutionIntervalMinutes = WatcherSettings.DefaultIntervalMinutes, Folders = [folder] };
     }
 
     internal static string? TryReadXdgDownloadDir(string userDirsFilePath, string homeDir)
     {
         if (!File.Exists(userDirsFilePath) || string.IsNullOrWhiteSpace(homeDir) || !Path.IsPathFullyQualified(homeDir))
-        {
             return null;
-        }
 
-        string normalizedHome = Path.TrimEndingDirectorySeparator(Path.GetFullPath(homeDir));
-
+        var normalizedHome = Path.TrimEndingDirectorySeparator(Path.GetFullPath(homeDir));
         foreach (var rawLine in File.ReadLines(userDirsFilePath))
         {
             var line = rawLine.Trim();
-            if (line.Length == 0 || line.StartsWith('#') || !line.StartsWith("XDG_DOWNLOAD_DIR=", StringComparison.Ordinal))
-            {
-                continue;
-            }
+            if (!line.StartsWith("XDG_DOWNLOAD_DIR=", StringComparison.Ordinal)) continue;
 
-            var value = line["XDG_DOWNLOAD_DIR=".Length..].Trim();
-            if (value.Length >= 2 && value.StartsWith('"') && value.EndsWith('"'))
-            {
-                value = value[1..^1];
-            }
-
-            if (value == "$HOME" || value == "$HOME/")
-            {
-                // Na especificação xdg-user-dirs, "$HOME" significa diretório desabilitado.
-                return null;
-            }
-
+            var value = line["XDG_DOWNLOAD_DIR=".Length..].Trim().Trim('"');
+            if (value is "$HOME" or "$HOME/") return null; // Desabilitado na spec xdg-user-dirs.
             if (value.StartsWith("$HOME/", StringComparison.Ordinal))
-            {
-                var suffix = UnescapeShellDoubleQuoted(value["$HOME/".Length..]);
-                value = Path.Combine(normalizedHome, suffix);
-            }
-            else
-            {
-                value = UnescapeShellDoubleQuoted(value);
-            }
-
-            if (!Path.IsPathFullyQualified(value))
-            {
-                return null;
-            }
+                value = Path.Combine(normalizedHome, value["$HOME/".Length..]);
+            if (!Path.IsPathFullyQualified(value)) return null;
 
             var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
             return string.Equals(normalized, normalizedHome, StringComparison.Ordinal) ? null : normalized;
@@ -495,106 +250,43 @@ public sealed partial class ConfigStore
         return null;
     }
 
-    private static string UnescapeShellDoubleQuoted(string input)
+    private static string ResolveHome(string? homeOverride) =>
+        homeOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    private static string GetLinuxXdgConfigHome(string? homeOverride)
     {
-        if (!input.Contains('\\', StringComparison.Ordinal))
+        if (homeOverride is null)
         {
-            return input;
+            var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+            if (!string.IsNullOrWhiteSpace(xdg) && Path.IsPathFullyQualified(xdg))
+                return xdg;
         }
 
-        var sb = new StringBuilder(input.Length);
-        for (int i = 0; i < input.Length; i++)
-        {
-            if (input[i] == '\\' && i + 1 < input.Length && input[i + 1] is '"' or '\\' or '$' or '`')
-            {
-                sb.Append(input[++i]);
-            }
-            else
-            {
-                sb.Append(input[i]);
-            }
-        }
-
-        return sb.ToString();
+        return Path.Combine(ResolveHome(homeOverride), ".config");
     }
 
-    private static string GetLinuxXdgConfigHome(string? homeOverride, string? xdgConfigHomeOverride)
+    private void WriteAtomically(WatcherSettings settings)
     {
-        var xdgConfig = !string.IsNullOrWhiteSpace(xdgConfigHomeOverride)
-            ? xdgConfigHomeOverride
-            : Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        var directory = Path.GetDirectoryName(ConfigPath);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-        if (!string.IsNullOrWhiteSpace(xdgConfig) && Path.IsPathFullyQualified(xdgConfig))
-        {
-            return xdgConfig;
-        }
-
-        return Path.Combine(GetUserHomeDirectory(homeOverride), ".config");
-    }
-
-    private static string ExpandUnixEnvVars(string path, string? homeOverride)
-    {
-        return UnixEnvVarRegex().Replace(path, match =>
-        {
-            var name = match.Groups["name"].Value;
-            if (name == "HOME" && !string.IsNullOrWhiteSpace(homeOverride))
-            {
-                return homeOverride;
-            }
-
-            return Environment.GetEnvironmentVariable(name) ?? match.Value;
-        });
-    }
-
-    private void WriteAtomically(string path, WatcherSettings settings)
-    {
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var json = JsonSerializer.Serialize(settings, AppJsonContext.Default.WatcherSettings) + Environment.NewLine;
-        var tempPath = Path.Combine(
-            string.IsNullOrEmpty(directory) ? Path.GetTempPath() : directory,
-            $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        var json = JsonSerializer.Serialize(settings, AppJsonContext.WriteContext.WatcherSettings) + Environment.NewLine;
+        var tempPath = Path.Combine(string.IsNullOrEmpty(directory) ? Path.GetTempPath() : directory, $".{Path.GetFileName(ConfigPath)}.{Guid.NewGuid():N}.tmp");
 
         try
         {
-            File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(tempPath, path, overwrite: true);
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, ConfigPath, overwrite: true);
         }
         catch
         {
-            TryDeleteTempFile(tempPath);
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); }
+                catch (Exception ex) { _logger?.Warn($"Não foi possível remover temporário '{tempPath}': {ex.Message}"); }
+            }
+
             throw;
         }
-    }
-
-    private void TryDeleteTempFile(string tempPath)
-    {
-        if (!File.Exists(tempPath))
-        {
-            return;
-        }
-
-        try
-        {
-            File.Delete(tempPath);
-        }
-        catch (Exception ex)
-        {
-            _logger?.Warn($"Não foi possível remover arquivo temporário '{tempPath}': {ex.Message}");
-        }
-    }
-
-    private void UpdateCacheLocked(WatcherSettings settings)
-    {
-        _lastValidSettings = settings;
-        _lastErrorStamp = null;
-        _missingLogged = false;
-
-        var info = new FileInfo(ConfigPath);
-        _cachedStamp = info.Exists ? (info.LastWriteTimeUtc, info.Length) : null;
     }
 }
