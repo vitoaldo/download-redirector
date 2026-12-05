@@ -721,4 +721,56 @@ public sealed class OrganizerTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void OrganizeOnce_RelativePaths_AreRejectedWithWarningAndDoNotMoveOrCreateFolders()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-relative-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var validOutDir = Path.Combine(tempDir, "valid-out");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            CreateReadyFile(sourceDir, "doc.pdf");
+            CreateReadyFile(sourceDir, "solto.txt");
+
+            var logs = new List<string>();
+            var organizer = new Organizer(CreateMemoryLogger(logs));
+
+            var settings = new WatcherSettings
+            {
+                Folders =
+                [
+                    // SourcePath relativo (incluindo ~outro que não é ~/): deve ser rejeitado
+                    new WatchedFolder { SourcePath = "pasta-relativa-inexistente", DefaultTargetPath = validOutDir },
+                    new WatchedFolder { SourcePath = "~usuario-invalido/Downloads", DefaultTargetPath = validOutDir },
+                    // DefaultTargetPath relativo: deve rejeitar a pasta sem mover arquivos
+                    new WatchedFolder { SourcePath = sourceDir, DefaultTargetPath = "OutrosRelativo" },
+                    // TargetPath relativo na regra .pdf: .pdf fica na origem (não cai em validOutDir), mas .txt segue normalmente
+                    new WatchedFolder
+                    {
+                        SourcePath = sourceDir,
+                        DefaultTargetPath = validOutDir,
+                        Targets = [new TargetFolder { TargetPath = "DocsRelativo", Extensions = [".pdf"] }]
+                    }
+                ]
+            };
+
+            organizer.OrganizeOnce(settings);
+
+            Assert.True(File.Exists(Path.Combine(sourceDir, "doc.pdf")));
+            Assert.False(File.Exists(Path.Combine(validOutDir, "doc.pdf")));
+            Assert.True(File.Exists(Path.Combine(validOutDir, "solto.txt")));
+            Assert.False(Directory.Exists("OutrosRelativo"));
+            Assert.False(Directory.Exists("DocsRelativo"));
+            Assert.Contains(logs, line => line.Contains("[WARN]", StringComparison.Ordinal) && line.Contains("relativo", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+            if (Directory.Exists("OutrosRelativo")) Directory.Delete("OutrosRelativo", recursive: true);
+            if (Directory.Exists("DocsRelativo")) Directory.Delete("DocsRelativo", recursive: true);
+        }
+    }
 }

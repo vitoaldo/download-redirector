@@ -4,7 +4,7 @@
 ; Gera um instalador profissional para Windows que:
 ;   - Copia os binarios para Program Files
 ;   - Adiciona atalho na inicializacao (Startup) do Windows
-;   - Preserva o appsettings.json do usuario em atualizacoes
+;   - Mantem a configuracao por usuario em %APPDATA%\DownloadRedirector\config.json
 ;   - Fecha o aplicativo antes de atualizar/desinstalar
 ;
 ; Uso local:  iscc installer.iss
@@ -53,9 +53,6 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 [Files]
 ; Binario principal (sempre sobrescreve em atualizacoes)
 Source: "{#MyPublishDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-
-; Configuracoes do usuario (preserva personalizacoes em atualizacoes)
-Source: "{#MyPublishDir}\appsettings.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 
 ; Licenca para referencia
 Source: "{#MyLicenseFile}"; DestDir: "{app}"; Flags: ignoreversion

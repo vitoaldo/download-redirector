@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using download_redirector.Models;
 using download_redirector.Services;
 
 namespace download_redirector;
@@ -51,12 +50,14 @@ internal static class Program
             }
         }
 
-        string effectiveConfigPath = string.IsNullOrWhiteSpace(configPath)
-            ? Path.Combine(AppContext.BaseDirectory, "appsettings.json")
-            : Path.GetFullPath(configPath);
-
         var logger = new AppLogger(writeToStderr: runOnce);
         ApplyLowPriority(logger);
+
+        bool explicitConfig = !string.IsNullOrWhiteSpace(configPath);
+        var configStore = new ConfigStore(
+            configPath: explicitConfig ? Path.GetFullPath(configPath!) : null,
+            initializeIfMissing: !explicitConfig,
+            logger: logger);
 
         var organizer = new Organizer(logger);
 
@@ -64,13 +65,15 @@ internal static class Program
         {
             try
             {
-                var settings = LoadSettings(effectiveConfigPath);
+                var settings = explicitConfig
+                    ? configStore.Load()
+                    : configStore.LoadOrInitialize();
                 organizer.OrganizeOnce(settings);
                 return 0;
             }
             catch (Exception ex)
             {
-                logger.Error($"Falha ao executar com configuração '{effectiveConfigPath}'.", ex);
+                logger.Error($"Falha ao executar com configuração '{configStore.ConfigPath}'.", ex);
                 return 1;
             }
         }
@@ -90,7 +93,7 @@ internal static class Program
 
         try
         {
-            await organizer.RunAsync(() => LoadSettings(effectiveConfigPath), cts.Token);
+            await organizer.RunAsync(configStore.LoadForCycle, cts.Token);
             return 0;
         }
         catch (Exception ex)
@@ -98,17 +101,6 @@ internal static class Program
             logger.Error("Erro fatal na execução do Organizer.", ex);
             return 1;
         }
-    }
-
-    private static WatcherSettings LoadSettings(string path)
-    {
-        if (!File.Exists(path))
-        {
-            throw new FileNotFoundException($"Arquivo de configuração não encontrado: {path}", path);
-        }
-
-        var json = File.ReadAllText(path);
-        return WatcherSettings.FromJson(json);
     }
 
     private static void ApplyLowPriority(AppLogger logger)

@@ -90,9 +90,9 @@ public sealed class AppLogger
         }
 
         var xdgState = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
-        var stateRoot = !string.IsNullOrWhiteSpace(xdgState)
+        var stateRoot = !string.IsNullOrWhiteSpace(xdgState) && Path.IsPathFullyQualified(xdgState)
             ? xdgState
-            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) is { Length: > 0 } home
+            : ConfigStore.GetUserHomeDirectory() is { Length: > 0 } home && Path.IsPathFullyQualified(home)
                 ? Path.Combine(home, ".local", "state")
                 : Path.GetTempPath();
 

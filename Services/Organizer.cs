@@ -56,11 +56,11 @@ public sealed class Organizer
         }
     }
 
-    public Task RunAsync(Func<WatcherSettings> loadSettings, CancellationToken stoppingToken) =>
+    public Task RunAsync(Func<WatcherSettings?> loadSettings, CancellationToken stoppingToken) =>
         RunAsync(loadSettings, OrganizeOnce, stoppingToken);
 
     internal async Task RunAsync(
-        Func<WatcherSettings> loadSettings,
+        Func<WatcherSettings?> loadSettings,
         Action<WatcherSettings> executeCycle,
         CancellationToken stoppingToken)
     {
@@ -158,14 +158,26 @@ public sealed class Organizer
     {
         try
         {
-            var sourcePath = Environment.ExpandEnvironmentVariables(folder.SourcePath);
-            var defaultTargetPath = string.IsNullOrWhiteSpace(folder.DefaultTargetPath)
-                ? Path.Combine(sourcePath, "Outros")
-                : Environment.ExpandEnvironmentVariables(folder.DefaultTargetPath);
+            if (!ConfigStore.TryResolvePath(folder.SourcePath, out var normalizedSourceDir, out var sourceError))
+            {
+                _logger.Warn($"Pasta monitorada ignorada ({sourceError})");
+                return;
+            }
+
+            string defaultTargetPath;
+            if (string.IsNullOrWhiteSpace(folder.DefaultTargetPath))
+            {
+                defaultTargetPath = Path.Combine(normalizedSourceDir, "Outros");
+            }
+            else if (!ConfigStore.TryResolvePath(folder.DefaultTargetPath, out defaultTargetPath, out var defaultError))
+            {
+                _logger.Warn($"Pasta '{folder.SourcePath}' ignorada: DefaultTargetPath inválido ({defaultError})");
+                return;
+            }
 
             if (OperatingSystem.IsWindows())
             {
-                var root = Path.GetPathRoot(sourcePath);
+                var root = Path.GetPathRoot(normalizedSourceDir);
                 if (!string.IsNullOrEmpty(root) && root.Length >= 2 && root[1] == ':')
                 {
                     var driveInfo = new DriveInfo(root);
@@ -177,15 +189,14 @@ public sealed class Organizer
                 }
             }
 
-            if (!Directory.Exists(sourcePath))
+            if (!Directory.Exists(normalizedSourceDir))
             {
-                _logger.Warn($"Pasta monitorada não encontrada: {sourcePath}");
+                _logger.Warn($"Pasta monitorada não encontrada: {normalizedSourceDir}");
                 return;
             }
 
-            var normalizedSourceDir = NormalizeDirectoryPath(sourcePath);
-            var targetCache = BuildTargetCache(folder.Targets);
-            var files = Directory.EnumerateFiles(sourcePath, "*", FileEnumerationOptions).ToList();
+            var targetCache = BuildTargetCache(folder.SourcePath, folder.Targets);
+            var files = Directory.EnumerateFiles(normalizedSourceDir, "*", FileEnumerationOptions).ToList();
             var existingNames = new HashSet<string>(
                 files.Select(Path.GetFileName).OfType<string>(),
                 StringComparer.OrdinalIgnoreCase);
@@ -224,7 +235,7 @@ public sealed class Organizer
         string file,
         string normalizedSourceDir,
         string defaultTargetPath,
-        List<(string TargetPath, HashSet<string> Extensions)> targetCache,
+        List<(string? TargetPath, HashSet<string> Extensions)> targetCache,
         HashSet<string> existingNames)
     {
         var fileName = Path.GetFileName(file);
@@ -255,27 +266,32 @@ public sealed class Organizer
         {
             if (target.Extensions.Contains(extension))
             {
+                if (target.TargetPath is null)
+                {
+                    // Regra com destino inválido: mantém o arquivo na origem em vez de desviá-lo para o destino padrão.
+                    return;
+                }
+
                 targetDirectoryPath = target.TargetPath;
                 break;
             }
         }
 
-        var normalizedTargetDir = NormalizeDirectoryPath(targetDirectoryPath);
-        if (string.Equals(normalizedSourceDir, normalizedTargetDir, PathComparison))
+        if (string.Equals(normalizedSourceDir, targetDirectoryPath, PathComparison))
         {
             return;
         }
 
-        Directory.CreateDirectory(normalizedTargetDir);
-        var targetFilePath = ResolveUniqueTargetPath(normalizedTargetDir, fileName);
+        Directory.CreateDirectory(targetDirectoryPath);
+        var targetFilePath = ResolveUniqueTargetPath(targetDirectoryPath, fileName);
 
         File.Move(file, targetFilePath, overwrite: false);
         _logger.Info($"Arquivo movido: {fileName} -> {targetFilePath}");
     }
 
-    private static List<(string TargetPath, HashSet<string> Extensions)> BuildTargetCache(List<TargetFolder>? targets)
+    private List<(string? TargetPath, HashSet<string> Extensions)> BuildTargetCache(string sourceLabel, List<TargetFolder>? targets)
     {
-        var cache = new List<(string TargetPath, HashSet<string> Extensions)>();
+        var cache = new List<(string? TargetPath, HashSet<string> Extensions)>();
         if (targets is null)
         {
             return cache;
@@ -283,7 +299,7 @@ public sealed class Organizer
 
         foreach (var target in targets)
         {
-            if (target is null || string.IsNullOrWhiteSpace(target.TargetPath) || target.Extensions is not { Count: > 0 })
+            if (target is null || target.Extensions is not { Count: > 0 })
             {
                 continue;
             }
@@ -300,10 +316,19 @@ public sealed class Organizer
                 extensions.Add(trimmed.StartsWith('.') ? trimmed : "." + trimmed);
             }
 
-            if (extensions.Count > 0)
+            if (extensions.Count == 0)
             {
-                cache.Add((Environment.ExpandEnvironmentVariables(target.TargetPath), extensions));
+                continue;
             }
+
+            if (!ConfigStore.TryResolvePath(target.TargetPath, out var resolvedTarget, out var targetError))
+            {
+                _logger.Warn($"Regra ignorada em '{sourceLabel}': TargetPath inválido ({targetError})");
+                cache.Add((null, extensions));
+                continue;
+            }
+
+            cache.Add((resolvedTarget, extensions));
         }
 
         return cache;
@@ -322,9 +347,6 @@ public sealed class Organizer
 
         return false;
     }
-
-    private static string NormalizeDirectoryPath(string path) =>
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     private static string ResolveUniqueTargetPath(string targetDirectoryPath, string fileName)
     {
