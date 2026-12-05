@@ -18,6 +18,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="download-redirector.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Remove="download-redirector.Tests\**" />
     <Content Remove="download-redirector.Tests\**" />
     <None Remove="download-redirector.Tests\**" />

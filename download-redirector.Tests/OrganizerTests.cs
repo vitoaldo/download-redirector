@@ -172,4 +172,161 @@ public sealed class OrganizerTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void OrganizeOnce_NullEntriesInFoldersTargetsAndExtensions_IgnoresNullsAndProcessesValidEntries()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-nulls-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var docsDir = Path.Combine(tempDir, "docs");
+        var otherDir = Path.Combine(tempDir, "other");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            var pdfPath = Path.Combine(sourceDir, "arquivo.pdf");
+            File.WriteAllText(pdfPath, "conteudo");
+            File.SetLastWriteTimeUtc(pdfPath, DateTime.UtcNow.AddMinutes(-5));
+
+            var json = $$"""
+                {
+                  "ExecutionIntervalMinutes": 5,
+                  "Folders": [
+                    null,
+                    {
+                      "SourcePath": {{JsonSerializer.Serialize(sourceDir)}},
+                      "DefaultTargetPath": {{JsonSerializer.Serialize(otherDir)}},
+                      "Targets": [
+                        null,
+                        {
+                          "TargetPath": {{JsonSerializer.Serialize(docsDir)}},
+                          "Extensions": [null, ".pdf"]
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """;
+
+            var logs = new List<string>();
+            var organizer = new Organizer(CreateMemoryLogger(logs));
+
+            var settingsFromJson = WatcherSettings.FromJson(json);
+            organizer.OrganizeOnce(settingsFromJson);
+
+            Assert.True(File.Exists(Path.Combine(docsDir, "arquivo.pdf")));
+
+            // Também valida defesa direta em memória (sem passar por FromJson)
+            var directSettings = new WatcherSettings
+            {
+                Folders =
+                [
+                    null!,
+                    new WatchedFolder
+                    {
+                        SourcePath = sourceDir,
+                        DefaultTargetPath = otherDir,
+                        Targets = [null!, new TargetFolder { TargetPath = docsDir, Extensions = [null!, ".pdf"] }]
+                    }
+                ]
+            };
+
+            organizer.OrganizeOnce(directSettings);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(100000)]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public async Task RunAsync_OutOfRangeInterval_ClampsWithWarningAndContinuesLoop(int invalidInterval)
+    {
+        var logs = new List<string>();
+        var organizer = new Organizer(CreateMemoryLogger(logs));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var firstCycleDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int loadCount = 0;
+
+        var runTask = organizer.RunAsync(() =>
+        {
+            int count = Interlocked.Increment(ref loadCount);
+            if (count == 1)
+            {
+                firstCycleDone.TrySetResult();
+            }
+            else if (count >= 2)
+            {
+                cts.Cancel();
+            }
+
+            return new WatcherSettings { ExecutionIntervalMinutes = invalidInterval };
+        }, cts.Token);
+
+        await firstCycleDone.Task;
+        organizer.NotifySettingsChanged();
+        await runTask;
+
+        Assert.Equal(2, loadCount);
+        Assert.Contains(logs, line => line.Contains("[WARN]", StringComparison.Ordinal) && line.Contains("ExecutionIntervalMinutes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_UnexpectedExceptionDuringCycle_LogsAndContinuesNextCycle()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-cycle-ex-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            var filePath = Path.Combine(sourceDir, "ok.txt");
+            File.WriteAllText(filePath, "dados");
+            File.SetLastWriteTimeUtc(filePath, DateTime.UtcNow.AddMinutes(-5));
+
+            var logs = new List<string>();
+            var organizer = new Organizer(CreateMemoryLogger(logs));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var firstCycleDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int cycle = 0;
+
+            var validSettings = new WatcherSettings
+            {
+                ExecutionIntervalMinutes = 5,
+                Folders = [new WatchedFolder { SourcePath = sourceDir, DefaultTargetPath = outDir }]
+            };
+
+            var runTask = organizer.RunAsync(
+                () => validSettings,
+                settings =>
+                {
+                    int current = Interlocked.Increment(ref cycle);
+                    if (current == 1)
+                    {
+                        firstCycleDone.TrySetResult();
+                        throw new InvalidOperationException("falha inesperada no ciclo");
+                    }
+
+                    organizer.OrganizeOnce(settings);
+                    cts.Cancel();
+                },
+                cts.Token);
+
+            await firstCycleDone.Task;
+            organizer.NotifySettingsChanged();
+            await runTask;
+
+            Assert.Equal(2, cycle);
+            Assert.True(File.Exists(Path.Combine(outDir, "ok.txt")));
+            Assert.Contains(logs, line => line.Contains("[ERROR]", StringComparison.Ordinal) && line.Contains("falha inesperada no ciclo", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

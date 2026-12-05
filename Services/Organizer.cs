@@ -4,8 +4,6 @@ namespace download_redirector.Services;
 
 public sealed class Organizer
 {
-    private const int DefaultIntervalMinutes = 20;
-
     private readonly AppLogger _logger;
     private readonly Lock _wakeLock = new();
     private CancellationTokenSource? _wakeCts;
@@ -31,12 +29,19 @@ public sealed class Organizer
         }
     }
 
-    public async Task RunAsync(Func<WatcherSettings> loadSettings, CancellationToken stoppingToken)
+    public Task RunAsync(Func<WatcherSettings> loadSettings, CancellationToken stoppingToken) =>
+        RunAsync(loadSettings, OrganizeOnce, stoppingToken);
+
+    internal async Task RunAsync(
+        Func<WatcherSettings> loadSettings,
+        Action<WatcherSettings> executeCycle,
+        CancellationToken stoppingToken)
     {
         ArgumentNullException.ThrowIfNull(loadSettings);
+        ArgumentNullException.ThrowIfNull(executeCycle);
         _logger.Info("Organizer iniciado.");
 
-        int lastIntervalMinutes = DefaultIntervalMinutes;
+        int lastIntervalMinutes = WatcherSettings.DefaultIntervalMinutes;
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -49,9 +54,10 @@ public sealed class Organizer
             try
             {
                 settings = loadSettings();
-                lastIntervalMinutes = settings.ExecutionIntervalMinutes > 0
-                    ? settings.ExecutionIntervalMinutes
-                    : DefaultIntervalMinutes;
+                if (settings is not null)
+                {
+                    lastIntervalMinutes = ResolveIntervalMinutes(settings.ExecutionIntervalMinutes);
+                }
             }
             catch (Exception ex)
             {
@@ -60,7 +66,14 @@ public sealed class Organizer
 
             if (settings is not null && !IsPaused)
             {
-                OrganizeOnce(settings);
+                try
+                {
+                    executeCycle(settings);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error("Erro inesperado no ciclo de organização; continuando no próximo ciclo.", ex);
+                }
             }
 
             if (!await WaitNextCycleAsync(TimeSpan.FromMinutes(lastIntervalMinutes), stoppingToken).ConfigureAwait(false))
@@ -72,6 +85,25 @@ public sealed class Organizer
         _logger.Info("Organizer encerrado.");
     }
 
+    private int ResolveIntervalMinutes(int configuredMinutes)
+    {
+        if (configuredMinutes < WatcherSettings.MinIntervalMinutes)
+        {
+            _logger.Warn(
+                $"ExecutionIntervalMinutes inválido ({configuredMinutes}); usando padrão de {WatcherSettings.DefaultIntervalMinutes} min.");
+            return WatcherSettings.DefaultIntervalMinutes;
+        }
+
+        if (configuredMinutes > WatcherSettings.MaxIntervalMinutes)
+        {
+            _logger.Warn(
+                $"ExecutionIntervalMinutes ({configuredMinutes}) excede o máximo de {WatcherSettings.MaxIntervalMinutes} min; ajustado para {WatcherSettings.MaxIntervalMinutes} min.");
+            return WatcherSettings.MaxIntervalMinutes;
+        }
+
+        return configuredMinutes;
+    }
+
     public void OrganizeOnce(WatcherSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -79,6 +111,18 @@ public sealed class Organizer
 
         foreach (var folder in foldersToWatch)
         {
+            if (folder is null)
+            {
+                _logger.Warn("Entrada nula ignorada em Folders.");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(folder.SourcePath))
+            {
+                _logger.Warn("Pasta monitorada sem SourcePath ignorada.");
+                continue;
+            }
+
             try
             {
                 var sourcePath = Environment.ExpandEnvironmentVariables(folder.SourcePath);
@@ -108,12 +152,21 @@ public sealed class Organizer
                 {
                     foreach (var target in folder.Targets)
                     {
-                        if (target.Extensions is { Count: > 0 })
+                        if (target is null || string.IsNullOrWhiteSpace(target.TargetPath) || target.Extensions is not { Count: > 0 })
+                        {
+                            continue;
+                        }
+
+                        var validExtensions = target.Extensions
+                            .Where(static e => !string.IsNullOrWhiteSpace(e))
+                            .Select(static e => e.Trim().ToLowerInvariant())
+                            .ToList();
+
+                        if (validExtensions.Count > 0)
                         {
                             targetCache.Add((
                                 Environment.ExpandEnvironmentVariables(target.TargetPath),
-                                target.Extensions.Select(e => e.ToLowerInvariant()).ToList()
-                            ));
+                                validExtensions));
                         }
                     }
                 }
@@ -199,8 +252,8 @@ public sealed class Organizer
 
         try
         {
-            using var timer = new PeriodicTimer(interval);
-            return await timer.WaitForNextTickAsync(wakeCts.Token).ConfigureAwait(false);
+            await Task.Delay(interval, wakeCts.Token).ConfigureAwait(false);
+            return true;
         }
         catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
         {

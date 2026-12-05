@@ -5,7 +5,11 @@ namespace download_redirector.Models;
 
 public sealed class WatcherSettings
 {
-    public int ExecutionIntervalMinutes { get; set; } = 20;
+    public const int MinIntervalMinutes = 1;
+    public const int MaxIntervalMinutes = 1440;
+    public const int DefaultIntervalMinutes = 20;
+
+    public int ExecutionIntervalMinutes { get; set; } = DefaultIntervalMinutes;
     public List<WatchedFolder> Folders { get; set; } = [];
 
     private static readonly JsonDocumentOptions DocumentOptions = new()
@@ -15,7 +19,8 @@ public sealed class WatcherSettings
     };
 
     /// <summary>
-    /// Lê tanto o formato direto quanto o formato legado envolvido em "WatcherSettings".
+    /// Lê tanto o formato direto quanto o formato legado envolvido em "WatcherSettings",
+    /// removendo entradas nulas em listas para evitar falhas por JSON editado à mão.
     /// </summary>
     public static WatcherSettings FromJson(string json)
     {
@@ -40,8 +45,32 @@ public sealed class WatcherSettings
             }
         }
 
-        return target.Deserialize(AppJsonContext.Default.WatcherSettings)
+        var settings = target.Deserialize(AppJsonContext.Default.WatcherSettings)
             ?? throw new JsonException("Não foi possível desserializar as configurações.");
+
+        settings.RemoveNullEntries();
+        return settings;
+    }
+
+    private void RemoveNullEntries()
+    {
+        Folders = (Folders ?? [])
+            .Where(static folder => folder is not null)
+            .ToList();
+
+        foreach (var folder in Folders)
+        {
+            folder.Targets = (folder.Targets ?? [])
+                .Where(static target => target is not null)
+                .ToList();
+
+            foreach (var target in folder.Targets)
+            {
+                target.Extensions = (target.Extensions ?? [])
+                    .Where(static ext => !string.IsNullOrWhiteSpace(ext))
+                    .ToList();
+            }
+        }
     }
 }
 
