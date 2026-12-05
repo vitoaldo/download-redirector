@@ -25,9 +25,9 @@ O Download Redirector é um aplicativo de bandeja (System Tray) para Windows, ex
 | Etapa | Escopo | Status |
 |---|---|---|
 | 0 | Abordagem: Avalonia 12, .NET 11, sem Hosting/DI, pacote Linux `tar.gz` | ✅ Aprovada |
-| 1 | .NET 11 + núcleo sem Hosting/DI + limpeza ([#9](https://github.com/vitoaldo/download-redirector/issues/9), [#8](https://github.com/vitoaldo/download-redirector/issues/8), [#11](https://github.com/vitoaldo/download-redirector/issues/11)) | ✅ Revisada (correção em [#12](https://github.com/vitoaldo/download-redirector/issues/12)) |
-| 2 | Correções do organizador com testes ([#2](https://github.com/vitoaldo/download-redirector/issues/2), [#3](https://github.com/vitoaldo/download-redirector/issues/3), [#4](https://github.com/vitoaldo/download-redirector/issues/4), [#5](https://github.com/vitoaldo/download-redirector/issues/5), [#10](https://github.com/vitoaldo/download-redirector/issues/10), [#12](https://github.com/vitoaldo/download-redirector/issues/12)) | 🔄 Em andamento |
-| 3 | Configuração por usuário + migração ([#6](https://github.com/vitoaldo/download-redirector/issues/6), [#7](https://github.com/vitoaldo/download-redirector/issues/7)) | ⏳ Pendente |
+| 1 | .NET 11 + núcleo sem Hosting/DI + limpeza ([#9](https://github.com/vitoaldo/download-redirector/issues/9), [#8](https://github.com/vitoaldo/download-redirector/issues/8), [#11](https://github.com/vitoaldo/download-redirector/issues/11)) | ✅ Concluída e revisada |
+| 2 | Correções do organizador com testes ([#2](https://github.com/vitoaldo/download-redirector/issues/2), [#3](https://github.com/vitoaldo/download-redirector/issues/3), [#4](https://github.com/vitoaldo/download-redirector/issues/4), [#5](https://github.com/vitoaldo/download-redirector/issues/5), [#10](https://github.com/vitoaldo/download-redirector/issues/10), [#12](https://github.com/vitoaldo/download-redirector/issues/12)) | ✅ Concluída e revisada (21 testes + 11 cenários funcionais no Linux) |
+| 3 | Configuração por usuário + migração ([#6](https://github.com/vitoaldo/download-redirector/issues/6), [#7](https://github.com/vitoaldo/download-redirector/issues/7)) | 🔄 Em andamento |
 | 4 | Interface multiplataforma (Avalonia) | ⏳ Pendente |
 | 5 | Pacote Linux, instalador Windows e CI/CD | ⏳ Pendente |
 | 6 | Documentação + pré-release | ⏳ Pendente |
