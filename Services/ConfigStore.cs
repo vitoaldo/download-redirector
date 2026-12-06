@@ -16,6 +16,9 @@ public sealed class ConfigStore
 
     public string ConfigPath { get; }
 
+    /// <summary>True quando a última carga criou a config padrão do zero (não migrada).</summary>
+    public bool CreatedDefaultsOnLastLoad { get; private set; }
+
     public ConfigStore(
         string? configPath = null,
         string? legacyConfigPath = null,
@@ -39,6 +42,7 @@ public sealed class ConfigStore
             try
             {
                 WatcherSettings settings;
+                bool createdDefaults = false;
                 if (File.Exists(ConfigPath))
                 {
                     settings = WatcherSettings.FromJson(File.ReadAllText(ConfigPath));
@@ -57,9 +61,11 @@ public sealed class ConfigStore
                 {
                     settings = CreateDefaultSettings(_homeOverride);
                     WriteAtomically(settings);
+                    createdDefaults = true;
                     _logger?.Info($"Configuração padrão criada em '{ConfigPath}'.");
                 }
 
+                CreatedDefaultsOnLastLoad = createdDefaults;
                 _lastValidSettings = settings;
                 _lastError = null;
                 return settings;

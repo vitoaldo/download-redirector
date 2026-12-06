@@ -1,0 +1,271 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:download_redirector.UI"
+        x:Class="download_redirector.UI.SettingsWindow"
+        x:DataType="ui:SettingsViewState"
+        Title="Download Redirector — Configurações"
+        Width="780"
+        Height="660"
+        MinWidth="620"
+        MinHeight="480"
+        Background="{DynamicResource SystemRegionBrush}"
+        WindowStartupLocation="CenterScreen">
+
+  <DockPanel Margin="20">
+    <!-- Cabeçalho e avisos contextuais -->
+    <StackPanel DockPanel.Dock="Top" Spacing="12" Margin="0,0,0,16">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Configurações"
+                   FontSize="20"
+                   FontWeight="SemiBold" />
+        <TextBlock Text="{Binding ConfigPath}"
+                   FontSize="12"
+                   Foreground="{DynamicResource SystemControlDescriptionTextForegroundBrush}"
+                   TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding ConfigPath}" />
+      </StackPanel>
+
+      <!-- Banner: primeira execução segura (pausado até salvar) -->
+      <Border IsVisible="{Binding IsFirstRunPaused}"
+              Background="{DynamicResource SystemControlBackgroundListLowBrush}"
+              BorderBrush="{DynamicResource SystemControlBackgroundAccentBrush}"
+              BorderThickness="1"
+              CornerRadius="6"
+              Padding="12">
+        <TextBlock Text="Primeira execução: a organização automática está pausada para sua segurança. Revise as pastas abaixo e clique em &quot;Salvar e ativar&quot; quando estiver pronto."
+                   TextWrapping="Wrap" />
+      </Border>
+
+      <!-- Banner: erro de arquivo inválido no disco (#7) -->
+      <Border IsVisible="{Binding HasLoadError}"
+              Background="{DynamicResource SystemControlBackgroundListLowBrush}"
+              BorderBrush="{DynamicResource SystemControlErrorTextForegroundBrush}"
+              BorderThickness="1"
+              CornerRadius="6"
+              Padding="12">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Atenção: não foi possível ler o arquivo de configuração atual."
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+          <TextBlock Text="{Binding LoadErrorMessage}"
+                     TextWrapping="Wrap" />
+          <TextBlock Text="O arquivo original no disco não foi alterado. Corrija-o no editor ou preencha regras válidas abaixo antes de salvar."
+                     FontSize="12"
+                     Foreground="{DynamicResource SystemControlDescriptionTextForegroundBrush}"
+                     TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="Abrir arquivo de configuração"
+                    Click="OnOpenConfigFileClick" />
+            <Button Content="Recarregar do disco"
+                    Click="OnReloadFromDiskClick" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Rodapé fixo (validação adjacente ao botão Salvar + ações principais) -->
+    <Border DockPanel.Dock="Bottom"
+            BorderBrush="{DynamicResource SystemControlBackgroundBaseLowBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="0,12,0,0"
+            Margin="0,12,0,0">
+      <StackPanel Spacing="12">
+        <Border IsVisible="{Binding HasValidationError}"
+                Background="{DynamicResource SystemControlBackgroundListLowBrush}"
+                BorderBrush="{DynamicResource SystemControlErrorTextForegroundBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12">
+          <TextBlock Text="{Binding ValidationErrorMessage}"
+                     Foreground="{DynamicResource SystemControlErrorTextForegroundBrush}"
+                     TextWrapping="Wrap" />
+        </Border>
+
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+          <Button Grid.Column="0"
+                  Content="Abrir arquivo de configuração"
+                  Click="OnOpenConfigFileClick" />
+          <Button Grid.Column="2"
+                  Content="Cancelar"
+                  IsCancel="True"
+                  Margin="0,0,8,0"
+                  Click="OnCancelClick" />
+          <Button Grid.Column="3"
+                  Content="{Binding SaveButtonText}"
+                  Classes="accent"
+                  Click="OnSaveClick" />
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <!-- Conteúdo principal rolável -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="16" Margin="0,0,12,0">
+        <!-- Seção Geral -->
+        <Border Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+                BorderBrush="{DynamicResource SystemControlBackgroundBaseLowBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="16">
+          <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+            <StackPanel Grid.Column="0" Spacing="4">
+              <Label Content="Intervalo de verificação (minutos)"
+                     Target="{Binding #IntervalInput}"
+                     FontWeight="SemiBold"
+                     Padding="0" />
+              <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <NumericUpDown x:Name="IntervalInput"
+                               Value="{Binding IntervalMinutes}"
+                               Minimum="1"
+                               Maximum="1440"
+                               Increment="1"
+                               FormatString="0"
+                               ParsingNumberStyle="Integer"
+                               Width="130"
+                               AutomationProperties.Name="Intervalo de verificação em minutos" />
+                <TextBlock Text="Entre 1 e 1440 minutos (24 h)"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource SystemControlDescriptionTextForegroundBrush}" />
+              </StackPanel>
+            </StackPanel>
+
+            <Button Grid.Column="1"
+                    Content="+ Adicionar pasta"
+                    VerticalAlignment="Center"
+                    Click="OnAddFolderClick" />
+          </Grid>
+        </Border>
+
+        <!-- Lista de pastas monitoradas -->
+        <ItemsControl ItemsSource="{Binding Folders}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="ui:FolderRow">
+              <Border Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+                      BorderBrush="{DynamicResource SystemControlBackgroundBaseLowBrush}"
+                      BorderThickness="1"
+                      CornerRadius="8"
+                      Padding="16"
+                      Margin="0,0,0,16">
+                <StackPanel Spacing="12">
+                  <!-- Cabeçalho da pasta -->
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0"
+                               Text="Pasta monitorada"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Content="Remover pasta"
+                            Tag="{Binding}"
+                            AutomationProperties.Name="Remover pasta monitorada"
+                            Click="OnRemoveFolderClick" />
+                  </Grid>
+
+                  <!-- Origem -->
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Pasta de origem" FontWeight="Medium" FontSize="13" />
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBox Grid.Column="0"
+                               Text="{Binding SourcePath}"
+                               PlaceholderText="~/Downloads ou caminho absoluto"
+                               AutomationProperties.Name="Pasta de origem"
+                               Margin="0,0,8,0" />
+                      <Button Grid.Column="1"
+                              Content="Procurar..."
+                              Tag="{Binding}"
+                              AutomationProperties.Name="Procurar pasta de origem"
+                              Click="OnBrowseSourceClick" />
+                    </Grid>
+                  </StackPanel>
+
+                  <!-- Destino padrão -->
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Destino padrão (opcional)" FontWeight="Medium" FontSize="13" />
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBox Grid.Column="0"
+                               Text="{Binding DefaultTargetPath}"
+                               PlaceholderText="Se vazio, usa a subpasta Outros dentro da origem"
+                               AutomationProperties.Name="Destino padrão"
+                               Margin="0,0,8,0" />
+                      <Button Grid.Column="1"
+                              Content="Procurar..."
+                              Tag="{Binding}"
+                              AutomationProperties.Name="Procurar destino padrão"
+                              Click="OnBrowseDefaultTargetClick" />
+                    </Grid>
+                  </StackPanel>
+
+                  <!-- Regras por extensão -->
+                  <StackPanel Spacing="8" Margin="0,4,0,0">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0"
+                                 Text="Regras por extensão"
+                                 FontWeight="SemiBold"
+                                 FontSize="13"
+                                 VerticalAlignment="Center" />
+                      <Button Grid.Column="1"
+                              Content="+ Adicionar regra"
+                              Tag="{Binding}"
+                              AutomationProperties.Name="Adicionar regra de extensão"
+                              Click="OnAddRuleClick" />
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding Rules}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="ui:RuleRow">
+                          <Border Background="{DynamicResource SystemControlBackgroundListLowBrush}"
+                                  BorderBrush="{DynamicResource SystemControlBackgroundBaseLowBrush}"
+                                  BorderThickness="1"
+                                  CornerRadius="6"
+                                  Padding="12"
+                                  Margin="0,0,0,8">
+                            <StackPanel Spacing="8">
+                              <StackPanel Spacing="4">
+                                <TextBlock Text="Pasta de destino"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource SystemControlDescriptionTextForegroundBrush}" />
+                                <Grid ColumnDefinitions="*,Auto,Auto">
+                                  <TextBox Grid.Column="0"
+                                           Text="{Binding TargetPath}"
+                                           PlaceholderText="Pasta de destino da regra"
+                                           AutomationProperties.Name="Pasta de destino da regra"
+                                           Margin="0,0,8,0" />
+                                  <Button Grid.Column="1"
+                                          Content="Procurar..."
+                                          Tag="{Binding}"
+                                          AutomationProperties.Name="Procurar pasta de destino da regra"
+                                          Margin="0,0,8,0"
+                                          Click="OnBrowseRuleTargetClick" />
+                                  <Button Grid.Column="2"
+                                          Content="Remover"
+                                          Tag="{Binding}"
+                                          AutomationProperties.Name="Remover regra"
+                                          ToolTip.Tip="Remover regra"
+                                          Click="OnRemoveRuleClick" />
+                                </Grid>
+                              </StackPanel>
+
+                              <StackPanel Spacing="4">
+                                <TextBlock Text="Extensões (separadas por vírgula ou espaço)"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource SystemControlDescriptionTextForegroundBrush}" />
+                                <TextBox Text="{Binding ExtensionsText}"
+                                         PlaceholderText=".pdf, .docx, .txt"
+                                         AutomationProperties.Name="Extensões da regra" />
+                              </StackPanel>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

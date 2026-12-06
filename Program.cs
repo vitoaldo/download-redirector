@@ -2,7 +2,11 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using download_redirector.Services;
+using download_redirector.UI;
 
 namespace download_redirector;
 
@@ -17,8 +21,10 @@ internal static class Program
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetPriorityClass(nint handle, uint priorityClass);
 
-    private static async Task<int> Main(string[] args)
+    [STAThread]
+    private static int Main(string[] args)
     {
+        long startTimestamp = Stopwatch.GetTimestamp();
         bool runOnce = false;
         string? configPath = null;
 
@@ -50,23 +56,20 @@ internal static class Program
             }
         }
 
-        var logger = new AppLogger(writeToStderr: runOnce);
-        ApplyLowPriority(logger);
-
         bool explicitConfig = !string.IsNullOrWhiteSpace(configPath);
+        var logger = new AppLogger(writeToStderr: runOnce);
         var configStore = new ConfigStore(
             configPath: explicitConfig ? Path.GetFullPath(configPath!) : null,
             initializeIfMissing: !explicitConfig,
             logger: logger);
 
-        var organizer = new Organizer(logger);
-
         if (runOnce)
         {
+            ApplyLowPriority(logger);
             try
             {
                 var settings = configStore.Load()!;
-                organizer.OrganizeOnce(settings);
+                new Organizer(logger).OrganizeOnce(settings);
                 return 0;
             }
             catch (Exception ex)
@@ -76,30 +79,45 @@ internal static class Program
             }
         }
 
-        using var cts = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
+        using var singleInstance = SingleInstanceGuard.TryAcquire(
+            configStore.ConfigPath,
+            useDefaultLockName: !explicitConfig,
+            logger: logger);
+
+        if (singleInstance is null)
         {
-            e.Cancel = true;
-            cts.Cancel();
-        };
+            // Já existe instância ativa: sinal "SHOW" enviado para abrir Configurações.
+            return 0;
+        }
+
+        ApplyLowPriority(logger);
+        var organizer = new Organizer(logger);
+        App.ConfigureRuntime(new App.AppRuntime(configStore, organizer, logger, singleInstance, startTimestamp));
 
         using var sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
         {
             context.Cancel = true;
-            cts.Cancel();
+            Dispatcher.UIThread.Post(() =>
+                (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown());
         });
 
         try
         {
-            await organizer.RunAsync(() => configStore.Load(fallbackToLastValid: true), cts.Token);
-            return 0;
+            return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
         catch (Exception ex)
         {
-            logger.Error("Erro fatal na execução do Organizer.", ex);
+            logger.Error("Erro fatal na interface do aplicativo.", ex);
             return 1;
         }
     }
+
+    public static AppBuilder BuildAvaloniaApp() =>
+        AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .With(new X11PlatformOptions { RenderingMode = [X11RenderingMode.Software] })
+            .With(new Win32PlatformOptions { RenderingMode = [Win32RenderingMode.Software] })
+            .LogToTrace();
 
     private static void ApplyLowPriority(AppLogger logger)
     {
