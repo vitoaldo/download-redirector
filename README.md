@@ -20,7 +20,7 @@ O Download Redirector é um aplicativo de bandeja (System Tray) para Windows, ex
 > Seção mantida pelo Pi (auditor do projeto). O acompanhamento completo está na [issue #1](https://github.com/vitoaldo/download-redirector/issues/1).
 > Trabalho na branch `feat/linux-support`; a `main` só recebe o PR final.
 
-**Estado atual da branch:** núcleo em .NET 11 sem interface gráfica (modo `--once`/serviço). A interface volta na Etapa 4.
+**Estado atual da branch:** .NET 11 + interface Avalonia (bandeja + Configurações) funcionando no Linux; empacotamento e CI na Etapa 5.
 
 | Etapa | Escopo | Status |
 |---|---|---|
@@ -28,11 +28,11 @@ O Download Redirector é um aplicativo de bandeja (System Tray) para Windows, ex
 | 1 | .NET 11 + núcleo sem Hosting/DI + limpeza ([#9](https://github.com/vitoaldo/download-redirector/issues/9), [#8](https://github.com/vitoaldo/download-redirector/issues/8), [#11](https://github.com/vitoaldo/download-redirector/issues/11)) | ✅ Concluída e revisada |
 | 2 | Correções do organizador com testes ([#2](https://github.com/vitoaldo/download-redirector/issues/2), [#3](https://github.com/vitoaldo/download-redirector/issues/3), [#4](https://github.com/vitoaldo/download-redirector/issues/4), [#5](https://github.com/vitoaldo/download-redirector/issues/5), [#10](https://github.com/vitoaldo/download-redirector/issues/10), [#12](https://github.com/vitoaldo/download-redirector/issues/12)) | ✅ Concluída e revisada (21 testes + 11 cenários funcionais no Linux) |
 | 3 | Configuração por usuário + migração ([#6](https://github.com/vitoaldo/download-redirector/issues/6), [#7](https://github.com/vitoaldo/download-redirector/issues/7)) | ✅ Concluída e revisada (ajustes em [#13](https://github.com/vitoaldo/download-redirector/issues/13)) |
-| 4 | Interface multiplataforma (Avalonia) ([#14](https://github.com/vitoaldo/download-redirector/issues/14)) | 🔄 Em andamento |
-| 5 | Pacote Linux, instalador Windows e CI/CD | ⏳ Pendente |
+| 4 | Interface multiplataforma (Avalonia) ([#14](https://github.com/vitoaldo/download-redirector/issues/14)) | ✅ Revisada ao vivo no KDE Wayland (correção em [#15](https://github.com/vitoaldo/download-redirector/issues/15)) |
+| 5 | Pacote Linux, instalador Windows e CI/CD ([#16](https://github.com/vitoaldo/download-redirector/issues/16)) | 🔄 Em andamento |
 | 6 | Documentação + pré-release | ⏳ Pendente |
 
-_Última atualização: 05/12/2026._
+_Última atualização: 06/12/2026._
 
 ---
 
