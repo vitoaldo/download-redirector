@@ -32,7 +32,7 @@ O **Download Redirector** monitora pastas configuradas (como `Downloads`) e move
 | 3 | Configuração por usuário + migração ([#6](https://github.com/vitoaldo/download-redirector/issues/6), [#7](https://github.com/vitoaldo/download-redirector/issues/7)) | ✅ Concluída e revisada (ajustes em [#13](https://github.com/vitoaldo/download-redirector/issues/13)) |
 | 4 | Interface multiplataforma (Avalonia) ([#14](https://github.com/vitoaldo/download-redirector/issues/14), [#15](https://github.com/vitoaldo/download-redirector/issues/15)) | ✅ Concluída e revisada ao vivo no KDE Wayland |
 | 5 | Pacote Linux, instalador Windows e CI/CD ([#16](https://github.com/vitoaldo/download-redirector/issues/16)) | ✅ Concluída e revisada (NativeAOT: 40 MB ociosa, bandeja em ~50 ms; CI verde em Linux e Windows) |
-| 6 | Documentação + pré-release ([#17](https://github.com/vitoaldo/download-redirector/issues/17)) | 🔄 Em andamento |
+| 6 | Documentação + pré-release ([#17](https://github.com/vitoaldo/download-redirector/issues/17)) | ✅ README revisado; pré-release `v2.0.0-rc.1` em validação |
 
 _Última atualização: 06/12/2026._
 
