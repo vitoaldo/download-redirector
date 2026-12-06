@@ -52,7 +52,7 @@ _Última atualização: 06/12/2026._
 Funciona em distros tradicionais e imutáveis (como Bazzite e Fedora Silverblue). Instalação em uma linha:
 
 ```bash
-curl -fsSL https://github.com/vitoaldo/download-redirector/releases/latest/download/download-redirector-linux-x64.tar.gz | tar -xz && ./download-redirector/install.sh
+cd "$(mktemp -d)" && curl -fsSL https://github.com/vitoaldo/download-redirector/releases/latest/download/download-redirector-linux-x64.tar.gz | tar -xz && ./download-redirector/install.sh
 ```
 
 > **Nota sobre pré-releases:** o link `latest` do GitHub aponta apenas para versões estáveis e ignora pré-releases (`-rc`, `-beta`, etc.). Para testar uma pré-release, baixe o `download-redirector-linux-x64.tar.gz` diretamente na página de [Releases](https://github.com/vitoaldo/download-redirector/releases).
