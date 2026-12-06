@@ -13,13 +13,16 @@
 
 ; -- Variaveis de compilacao (sobrescritas pelo CI via /D) --------------------
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.4"
+  #define MyAppVersion "2.0.0"
 #endif
 #ifndef MyPublishDir
   #define MyPublishDir "..\publish"
 #endif
 #ifndef MyLicenseFile
   #define MyLicenseFile "..\LICENSE"
+#endif
+#ifndef MyIconFile
+  #define MyIconFile "..\Assets\app.ico"
 #endif
 
 ; -- Metadados do aplicativo --------------------------------------------------
@@ -43,16 +46,18 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 PrivilegesRequired=admin
 WizardStyle=modern
-ArchitecturesAllowed=x64
+ArchitecturesAllowed=x64compatible
 MinVersion=10.0
+SetupIconFile={#MyIconFile}
 UninstallDisplayName={#MyAppName}
+UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Files]
-; Binario principal (sempre sobrescreve em atualizacoes)
-Source: "{#MyPublishDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Binario principal e bibliotecas nativas do Avalonia (sempre sobrescreve em atualizacoes)
+Source: "{#MyPublishDir}\*"; Excludes: "*.pdb,*.dbg"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; Licenca para referencia
 Source: "{#MyLicenseFile}"; DestDir: "{app}"; Flags: ignoreversion
