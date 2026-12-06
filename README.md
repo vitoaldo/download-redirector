@@ -22,7 +22,7 @@ O **Download Redirector** monitora pastas configuradas (como `Downloads`) e move
 > Seção mantida pelo Pi (auditor do projeto). O acompanhamento completo está na [issue #1](https://github.com/vitoaldo/download-redirector/issues/1).
 > Trabalho na branch `feat/linux-support`; a `main` só recebe o PR final.
 
-**Estado atual da branch:** .NET 11 + interface Avalonia (bandeja + Configurações) em NativeAOT, pacote Linux (`.tar.gz` + `install.sh`) e instalador Windows gerados pelo CI.
+**Estado atual da branch:** pronta para o PR na `main`. Pré-release [`v2.0.0-rc.1`](https://github.com/vitoaldo/download-redirector/releases/tag/v2.0.0-rc.1) com instalador Windows, pacote Linux e `SHA256SUMS.txt` validados.
 
 | Etapa | Escopo | Status |
 |---|---|---|
@@ -32,7 +32,7 @@ O **Download Redirector** monitora pastas configuradas (como `Downloads`) e move
 | 3 | Configuração por usuário + migração ([#6](https://github.com/vitoaldo/download-redirector/issues/6), [#7](https://github.com/vitoaldo/download-redirector/issues/7)) | ✅ Concluída e revisada (ajustes em [#13](https://github.com/vitoaldo/download-redirector/issues/13)) |
 | 4 | Interface multiplataforma (Avalonia) ([#14](https://github.com/vitoaldo/download-redirector/issues/14), [#15](https://github.com/vitoaldo/download-redirector/issues/15)) | ✅ Concluída e revisada ao vivo no KDE Wayland |
 | 5 | Pacote Linux, instalador Windows e CI/CD ([#16](https://github.com/vitoaldo/download-redirector/issues/16)) | ✅ Concluída e revisada (NativeAOT: 40 MB ociosa, bandeja em ~50 ms; CI verde em Linux e Windows) |
-| 6 | Documentação + pré-release ([#17](https://github.com/vitoaldo/download-redirector/issues/17)) | ✅ README revisado; pré-release `v2.0.0-rc.1` em validação |
+| 6 | Documentação + pré-release ([#17](https://github.com/vitoaldo/download-redirector/issues/17)) | ✅ Concluída: pré-release [`v2.0.0-rc.1`](https://github.com/vitoaldo/download-redirector/releases/tag/v2.0.0-rc.1) publicada e validada |
 
 _Última atualização: 06/12/2026._
 
