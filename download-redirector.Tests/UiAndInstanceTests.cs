@@ -1,3 +1,5 @@
+using System.Text.Json;
+using download_redirector.Models;
 using download_redirector.Services;
 using download_redirector.UI;
 
@@ -63,24 +65,75 @@ public sealed class UiAndInstanceTests
 
         try
         {
-            // 1. Primeira execução limpa -> CreatedDefaultsOnLastLoad == true
+            // 1. Primeira execução limpa -> CreatedDefaultsOnLastLoad == true, sem gravar no disco
             var freshStore = new ConfigStore(freshConfig, legacyConfigPath: Path.Combine(tempDir, "none.json"), homeOverride: fakeHome);
-            freshStore.Load();
+            var defaults = freshStore.Load()!;
             Assert.True(freshStore.CreatedDefaultsOnLastLoad);
+            Assert.False(File.Exists(freshConfig));
 
-            // 2. Segunda carga do mesmo arquivo já existente -> false
+            // 2. Após salvar, recarregar do disco -> false
+            freshStore.Save(defaults);
             freshStore.Load();
             Assert.False(freshStore.CreatedDefaultsOnLastLoad);
 
-            // 3. Migração de appsettings.json legado -> false (não pausa quem já usava)
+            // 3. Migração de appsettings.json legado -> false (grava e não pausa quem já usava)
             File.WriteAllText(legacyFile, """{ "WatcherSettings": { "ExecutionIntervalMinutes": 10, "Folders": [] } }""");
             var migratedStore = new ConfigStore(migratedConfig, legacyConfigPath: legacyFile, homeOverride: fakeHome);
             migratedStore.Load();
             Assert.False(migratedStore.CreatedDefaultsOnLastLoad);
+            Assert.True(File.Exists(migratedConfig));
         }
         finally
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void FirstRun_RestartWithoutSaving_DoesNotWriteConfigAndMovesNothing()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-firstrun-restart-{Guid.NewGuid():N}");
+        var fakeHome = Path.Combine(tempDir, "home");
+        var downloadsDir = Path.Combine(fakeHome, "Downloads");
+        var configPath = Path.Combine(tempDir, "config", "config.json");
+        var missingLegacy = Path.Combine(tempDir, "none.json");
+        Directory.CreateDirectory(downloadsDir);
+
+        try
+        {
+            var pdfPath = Path.Combine(downloadsDir, "importante.pdf");
+            File.WriteAllText(pdfPath, "dados");
+            File.SetLastWriteTimeUtc(pdfPath, DateTime.UtcNow.AddMinutes(-5));
+
+            // 1ª execução: inicia e encerra sem salvar
+            var run1 = new ConfigStore(configPath, legacyConfigPath: missingLegacy, homeOverride: fakeHome);
+            run1.Load();
+            Assert.True(run1.CreatedDefaultsOnLastLoad);
+            Assert.False(File.Exists(configPath));
+
+            // 2ª execução (após reinício sem salvar): ainda em primeira execução, daemon não move nada
+            var run2 = new ConfigStore(configPath, legacyConfigPath: missingLegacy, homeOverride: fakeHome);
+            run2.Load();
+            Assert.True(run2.CreatedDefaultsOnLastLoad);
+            Assert.False(File.Exists(configPath));
+
+            var cycleSettings = run2.Load(fallbackToLastValid: true);
+            Assert.Null(cycleSettings);
+            Assert.True(File.Exists(pdfPath));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SettingsWindow_FormatLoadError_ReturnsPortugueseLineAndColumnForJsonSyntaxErrors()
+    {
+        var syntaxEx = Assert.ThrowsAny<JsonException>(() => WatcherSettings.FromJson("{ quebrado"));
+        Assert.Equal("JSON inválido na linha 1, coluna 3.", SettingsWindow.FormatLoadError(syntaxEx));
+
+        var semanticEx = Assert.Throws<JsonException>(() => WatcherSettings.FromJson("[1, 2]"));
+        Assert.Contains("objeto JSON", SettingsWindow.FormatLoadError(semanticEx), StringComparison.Ordinal);
     }
 }

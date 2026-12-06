@@ -30,15 +30,22 @@ public sealed class ConfigStoreTests
 
             var settings = store.Load()!;
 
-            Assert.True(File.Exists(configPath));
+            // Primeira execução segura (#15): retorna padrões em memória sem gravar até o usuário salvar
+            Assert.True(store.CreatedDefaultsOnLastLoad);
+            Assert.False(File.Exists(configPath));
             Assert.Equal(WatcherSettings.DefaultIntervalMinutes, settings.ExecutionIntervalMinutes);
             Assert.Single(settings.Folders);
             Assert.Equal(Path.Combine(fakeHome, "Downloads"), settings.Folders[0].SourcePath);
             Assert.Equal(Path.Combine(fakeHome, "Downloads", "Outros"), settings.Folders[0].DefaultTargetPath);
             Assert.NotEmpty(settings.Folders[0].Targets);
 
-            // Arquivo gravado deve ser JSON válido e recarregável
+            // Após o usuário salvar explicitamente, o arquivo existe e recarrega limpo
+            store.Save(settings);
+            Assert.True(File.Exists(configPath));
+            Assert.False(store.CreatedDefaultsOnLastLoad);
+
             var reloaded = store.Load()!;
+            Assert.False(store.CreatedDefaultsOnLastLoad);
             Assert.Equal(settings.Folders[0].SourcePath, reloaded.Folders[0].SourcePath);
         }
         finally

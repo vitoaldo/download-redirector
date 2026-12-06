@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -35,6 +36,8 @@ public sealed partial class SettingsWindow : Window
         LoadIntoState();
     }
 
+    public void ClearFirstRunState() => _state.IsFirstRunPaused = false;
+
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
@@ -55,7 +58,7 @@ public sealed partial class SettingsWindow : Window
         }
         catch (Exception ex)
         {
-            _state.LoadErrorMessage = ex.Message;
+            _state.LoadErrorMessage = FormatLoadError(ex);
 
             // Se já existe uma última config válida em memória, mostra para referência sem sobrescrever o disco.
             var lastValid = _configStore.Load(fallbackToLastValid: true);
@@ -222,7 +225,28 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnOpenConfigFileClick(object? sender, RoutedEventArgs e) => _onOpenConfigFile();
+    private void OnOpenConfigFileClick(object? sender, RoutedEventArgs e)
+    {
+        if (!File.Exists(_configStore.ConfigPath))
+        {
+            _state.ValidationErrorMessage = "O arquivo ainda não existe no disco. Clique em Salvar primeiro para criá-lo.";
+            return;
+        }
+
+        _onOpenConfigFile();
+    }
+
+    internal static string FormatLoadError(Exception ex)
+    {
+        if (ex is JsonException { LineNumber: >= 0 } jsonEx)
+        {
+            long line = jsonEx.LineNumber.Value + 1;
+            long col = (jsonEx.BytePositionInLine ?? 0) + 1;
+            return $"JSON inválido na linha {line}, coluna {col}.";
+        }
+
+        return ex.Message;
+    }
 
     private void OnReloadFromDiskClick(object? sender, RoutedEventArgs e)
     {
@@ -279,13 +303,23 @@ public abstract class ObservableObject : INotifyPropertyChanged
 public sealed class SettingsViewState : ObservableObject
 {
     private decimal? _intervalMinutes = WatcherSettings.DefaultIntervalMinutes;
+    private bool _isFirstRunPaused;
     private string? _loadErrorMessage;
     private string? _validationErrorMessage;
 
     public string ConfigPath { get; }
-    public bool IsFirstRunPaused { get; }
-    public string SaveButtonText => IsFirstRunPaused ? "Salvar e ativar" : "Salvar";
+    public string SaveButtonText => _isFirstRunPaused ? "Salvar e ativar" : "Salvar";
     public ObservableCollection<FolderRow> Folders { get; } = [];
+
+    public bool IsFirstRunPaused
+    {
+        get => _isFirstRunPaused;
+        set
+        {
+            if (SetField(ref _isFirstRunPaused, value))
+                RaisePropertyChanged(nameof(SaveButtonText));
+        }
+    }
 
     public decimal? IntervalMinutes
     {
@@ -320,7 +354,7 @@ public sealed class SettingsViewState : ObservableObject
     public SettingsViewState(string configPath, bool isFirstRunPaused)
     {
         ConfigPath = configPath;
-        IsFirstRunPaused = isFirstRunPaused;
+        _isFirstRunPaused = isFirstRunPaused;
     }
 }
 

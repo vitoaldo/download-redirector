@@ -69,6 +69,12 @@ internal static class Program
             try
             {
                 var settings = configStore.Load()!;
+                if (configStore.CreatedDefaultsOnLastLoad)
+                {
+                    logger.Warn($"Nenhuma configuração salva em '{configStore.ConfigPath}'. Abra o aplicativo para revisar e salvar as regras, ou informe --config <arquivo>.");
+                    return 0;
+                }
+
                 new Organizer(logger).OrganizeOnce(settings);
                 return 0;
             }

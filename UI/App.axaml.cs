@@ -103,6 +103,8 @@ public sealed class App : Application
         _trayIcon = new TrayIcon
         {
             Icon = _appIcon,
+            // Mantido fixo porque o Avalonia deriva o Id/Title do SNI desse texto (KDE salva preferências pelo Id).
+            ToolTipText = "Download Redirector",
             Menu = menu,
             IsVisible = true
         };
@@ -164,6 +166,7 @@ public sealed class App : Application
             _awaitingFirstRunSave = false;
             runtime.Organizer.Resume();
             runtime.Organizer.NotifySettingsChanged();
+            _settingsWindow?.ClearFirstRunState();
             runtime.Logger.Info("Organização retomada pela bandeja.");
         }
         else
@@ -177,15 +180,12 @@ public sealed class App : Application
 
     private void UpdateTrayState()
     {
-        if (_runtime is null || _trayIcon is null || _statusItem is null || _togglePauseItem is null)
+        if (_runtime is null || _statusItem is null || _togglePauseItem is null)
             return;
 
         bool paused = _runtime.Organizer.IsPaused;
         _statusItem.Header = paused ? "Status: Pausado" : "Status: Ativo";
         _togglePauseItem.Header = paused ? "Retomar" : "Pausar";
-        _trayIcon.ToolTipText = paused
-            ? "Download Redirector — Pausado"
-            : "Download Redirector — Ativo";
     }
 
     private void ShowSettingsWindow()

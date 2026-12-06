@@ -16,7 +16,7 @@ public sealed class ConfigStore
 
     public string ConfigPath { get; }
 
-    /// <summary>True quando a última carga criou a config padrão do zero (não migrada).</summary>
+    /// <summary>True quando a última carga usou padrões em memória porque ainda não há config salva (nem migrada).</summary>
     public bool CreatedDefaultsOnLastLoad { get; private set; }
 
     public ConfigStore(
@@ -42,7 +42,6 @@ public sealed class ConfigStore
             try
             {
                 WatcherSettings settings;
-                bool createdDefaults = false;
                 if (File.Exists(ConfigPath))
                 {
                     settings = WatcherSettings.FromJson(File.ReadAllText(ConfigPath));
@@ -59,13 +58,12 @@ public sealed class ConfigStore
                 }
                 else
                 {
-                    settings = CreateDefaultSettings(_homeOverride);
-                    WriteAtomically(settings);
-                    createdDefaults = true;
-                    _logger?.Info($"Configuração padrão criada em '{ConfigPath}'.");
+                    CreatedDefaultsOnLastLoad = true;
+                    // Não grava no disco até o usuário salvar explicitamente (evita organizar Downloads após reinício).
+                    return fallbackToLastValid ? null : CreateDefaultSettings(_homeOverride);
                 }
 
-                CreatedDefaultsOnLastLoad = createdDefaults;
+                CreatedDefaultsOnLastLoad = false;
                 _lastValidSettings = settings;
                 _lastError = null;
                 return settings;
@@ -96,6 +94,7 @@ public sealed class ConfigStore
 
         lock (_sync)
         {
+            CreatedDefaultsOnLastLoad = false;
             _lastValidSettings = settings;
             _lastError = null;
         }

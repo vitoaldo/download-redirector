@@ -166,9 +166,8 @@ public sealed class SingleInstanceGuard : IDisposable
         }
 
         _cts.Dispose();
-        _lockStream.Dispose();
+        // Remove o socket antes de soltar o flock; mantém app.lock no disco para evitar corrida com nova instância.
         TryDeleteStaleLinuxPipeSocket(_pipeName, _logger);
-        try { File.Delete(_lockPath); }
-        catch (IOException ex) { _logger?.Warn($"Não foi possível remover lock '{_lockPath}': {ex.Message}"); }
+        _lockStream.Dispose();
     }
 }
