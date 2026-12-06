@@ -53,7 +53,7 @@ public sealed class UiAndInstanceTests
     }
 
     [Fact]
-    public void ConfigStore_CreatedDefaultsOnLastLoad_DistinguishesFirstRunMigrationAndExisting()
+    public void ConfigStore_HasNoSavedConfig_DistinguishesFirstRunMigrationAndExisting()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"dr-firstrun-{Guid.NewGuid():N}");
         var fakeHome = Path.Combine(tempDir, "home");
@@ -65,22 +65,22 @@ public sealed class UiAndInstanceTests
 
         try
         {
-            // 1. Primeira execução limpa -> CreatedDefaultsOnLastLoad == true, sem gravar no disco
+            // 1. Primeira execução limpa -> HasNoSavedConfig == true, sem gravar no disco
             var freshStore = new ConfigStore(freshConfig, legacyConfigPath: Path.Combine(tempDir, "none.json"), homeOverride: fakeHome);
             var defaults = freshStore.Load()!;
-            Assert.True(freshStore.CreatedDefaultsOnLastLoad);
+            Assert.True(freshStore.HasNoSavedConfig);
             Assert.False(File.Exists(freshConfig));
 
             // 2. Após salvar, recarregar do disco -> false
             freshStore.Save(defaults);
             freshStore.Load();
-            Assert.False(freshStore.CreatedDefaultsOnLastLoad);
+            Assert.False(freshStore.HasNoSavedConfig);
 
             // 3. Migração de appsettings.json legado -> false (grava e não pausa quem já usava)
             File.WriteAllText(legacyFile, """{ "WatcherSettings": { "ExecutionIntervalMinutes": 10, "Folders": [] } }""");
             var migratedStore = new ConfigStore(migratedConfig, legacyConfigPath: legacyFile, homeOverride: fakeHome);
             migratedStore.Load();
-            Assert.False(migratedStore.CreatedDefaultsOnLastLoad);
+            Assert.False(migratedStore.HasNoSavedConfig);
             Assert.True(File.Exists(migratedConfig));
         }
         finally
@@ -108,13 +108,13 @@ public sealed class UiAndInstanceTests
             // 1ª execução: inicia e encerra sem salvar
             var run1 = new ConfigStore(configPath, legacyConfigPath: missingLegacy, homeOverride: fakeHome);
             run1.Load();
-            Assert.True(run1.CreatedDefaultsOnLastLoad);
+            Assert.True(run1.HasNoSavedConfig);
             Assert.False(File.Exists(configPath));
 
             // 2ª execução (após reinício sem salvar): ainda em primeira execução, daemon não move nada
             var run2 = new ConfigStore(configPath, legacyConfigPath: missingLegacy, homeOverride: fakeHome);
             run2.Load();
-            Assert.True(run2.CreatedDefaultsOnLastLoad);
+            Assert.True(run2.HasNoSavedConfig);
             Assert.False(File.Exists(configPath));
 
             var cycleSettings = run2.Load(fallbackToLastValid: true);

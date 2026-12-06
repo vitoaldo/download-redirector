@@ -36,8 +36,6 @@ public sealed partial class SettingsWindow : Window
         LoadIntoState();
     }
 
-    public void ClearFirstRunState() => _state.IsFirstRunPaused = false;
-
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);

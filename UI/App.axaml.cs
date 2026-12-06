@@ -58,7 +58,7 @@ public sealed class App : Application
         try
         {
             runtime.ConfigStore.Load();
-            if (runtime.ConfigStore.CreatedDefaultsOnLastLoad)
+            if (runtime.ConfigStore.HasNoSavedConfig)
             {
                 runtime.Organizer.Pause();
                 _awaitingFirstRunSave = true;
@@ -163,10 +163,14 @@ public sealed class App : Application
         var runtime = _runtime!;
         if (runtime.Organizer.IsPaused)
         {
-            _awaitingFirstRunSave = false;
+            if (_awaitingFirstRunSave)
+            {
+                ShowSettingsWindow();
+                return;
+            }
+
             runtime.Organizer.Resume();
             runtime.Organizer.NotifySettingsChanged();
-            _settingsWindow?.ClearFirstRunState();
             runtime.Logger.Info("Organização retomada pela bandeja.");
         }
         else

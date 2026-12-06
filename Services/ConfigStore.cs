@@ -17,7 +17,7 @@ public sealed class ConfigStore
     public string ConfigPath { get; }
 
     /// <summary>True quando a última carga usou padrões em memória porque ainda não há config salva (nem migrada).</summary>
-    public bool CreatedDefaultsOnLastLoad { get; private set; }
+    public bool HasNoSavedConfig { get; private set; }
 
     public ConfigStore(
         string? configPath = null,
@@ -58,12 +58,12 @@ public sealed class ConfigStore
                 }
                 else
                 {
-                    CreatedDefaultsOnLastLoad = true;
+                    HasNoSavedConfig = true;
                     // Não grava no disco até o usuário salvar explicitamente (evita organizar Downloads após reinício).
                     return fallbackToLastValid ? null : CreateDefaultSettings(_homeOverride);
                 }
 
-                CreatedDefaultsOnLastLoad = false;
+                HasNoSavedConfig = false;
                 _lastValidSettings = settings;
                 _lastError = null;
                 return settings;
@@ -94,7 +94,7 @@ public sealed class ConfigStore
 
         lock (_sync)
         {
-            CreatedDefaultsOnLastLoad = false;
+            HasNoSavedConfig = false;
             _lastValidSettings = settings;
             _lastError = null;
         }
