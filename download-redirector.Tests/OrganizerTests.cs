@@ -773,4 +773,52 @@ public sealed class OrganizerTests
             if (Directory.Exists("DocsRelativo")) Directory.Delete("DocsRelativo", recursive: true);
         }
     }
+
+    [Fact]
+    public void OrganizeOnce_WindowsLockedFile_SkipsWhileLockedAndMovesAfterRelease()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dr-win-lock-{Guid.NewGuid():N}");
+        var sourceDir = Path.Combine(tempDir, "in");
+        var outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(sourceDir);
+
+        try
+        {
+            var lockedFile = CreateReadyFile(sourceDir, "gravando.iso", "parcial");
+            CreateReadyFile(sourceDir, "livre.iso", "pronto");
+
+            var logs = new List<string>();
+            var organizer = new Organizer(CreateMemoryLogger(logs));
+            var settings = new WatcherSettings
+            {
+                Folders = [new WatchedFolder { SourcePath = sourceDir, DefaultTargetPath = outDir }]
+            };
+
+            using (new FileStream(lockedFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                organizer.OrganizeOnce(settings);
+
+                Assert.True(File.Exists(lockedFile));
+                Assert.False(File.Exists(Path.Combine(outDir, "gravando.iso")));
+                Assert.True(File.Exists(Path.Combine(outDir, "livre.iso")));
+            }
+
+            // Após fechar o handle, o próximo ciclo move o arquivo normalmente.
+            File.SetLastWriteTimeUtc(lockedFile, DateTime.UtcNow.AddMinutes(-5));
+            organizer.OrganizeOnce(settings);
+
+            Assert.False(File.Exists(lockedFile));
+            Assert.True(File.Exists(Path.Combine(outDir, "gravando.iso")));
+            Assert.DoesNotContain(logs, line => line.Contains("[WARN]", StringComparison.Ordinal) || line.Contains("[ERROR]", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }
