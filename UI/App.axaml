@@ -1,0 +1,10 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="download_redirector.UI.App"
+             Name="Download Redirector"
+             RequestedThemeVariant="Default">
+
+  <Application.Resources>
+    <FontFamily x:Key="ContentControlThemeFontFamily">$Default</FontFamily>
+  </Application.Resources>
+</Application>

@@ -1,0 +1,233 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "feat/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, Test & Smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: windows-latest
+            rid: win-x64
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Configurar .NET 11
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Restaurar dependências
+        run: dotnet restore
+
+      - name: Build Release (0 avisos)
+        run: dotnet build -c Release --no-restore -warnaserror
+
+      - name: Executar testes unitários
+        run: dotnet test -c Release --no-build --verbosity normal
+
+      - name: Instalar dependências de build/validação Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev desktop-file-utils
+
+      - name: Publicar (NativeAOT)
+        run: dotnet publish download-redirector.csproj -c Release -r ${{ matrix.rid }} -p:PublishAot=true -p:DebugType=none -o ./publish
+
+      - name: Validar scripts e empacotar Linux (.tar.gz)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n linux/install.sh linux/uninstall.sh linux/package.sh
+          ./linux/package.sh ./publish ./out/download-redirector-linux-x64.tar.gz
+          ls -lh ./out/download-redirector-linux-x64.tar.gz
+
+      - name: Smoke test Linux (pacote, install.sh, --once e uninstall.sh em HOME isolado)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+
+          mkdir -p "$TMP/extract" "$TMP/home/Downloads" "$TMP/out/docs" "$TMP/out/other"
+          tar -xzf ./out/download-redirector-linux-x64.tar.gz -C "$TMP/extract"
+
+          export HOME="$TMP/home"
+          unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME
+
+          "$TMP/extract/download-redirector/install.sh"
+
+          desktop-file-validate "$HOME/.local/share/applications/download-redirector.desktop"
+          desktop-file-validate "$HOME/.config/autostart/download-redirector.desktop"
+          grep -q '^StartupWMClass=download-redirector$' "$HOME/.local/share/applications/download-redirector.desktop"
+
+          BIN="$HOME/.local/bin/download-redirector"
+          VER="$("$BIN" --version)"
+          echo "Versão publicada: $VER"
+          [[ "$VER" == download-redirector\ * ]]
+
+          # --once sem config salva não deve criar config.json
+          "$BIN" --once
+          test ! -f "$HOME/.config/download-redirector/config.json"
+
+          # --once com config temporária e pastas temporárias
+          cat > "$TMP/test.json" <<EOF
+          {
+            "ExecutionIntervalMinutes": 60,
+            "Folders": [{
+              "SourcePath": "$HOME/Downloads",
+              "DefaultTargetPath": "$TMP/out/other",
+              "Targets": [{ "TargetPath": "$TMP/out/docs", "Extensions": [".pdf"] }]
+            }]
+          }
+          EOF
+          echo a > "$HOME/Downloads/relatorio.pdf"
+          echo b > "$TMP/out/docs/relatorio.pdf"
+          echo c > "$HOME/Downloads/.oculto.pdf"
+          echo d > "$HOME/Downloads/recente.pdf"
+          touch -d "5 minutes ago" "$HOME/Downloads/relatorio.pdf" "$HOME/Downloads/.oculto.pdf"
+
+          "$BIN" --once --config "$TMP/test.json"
+          test -f "$TMP/out/docs/relatorio (1).pdf"
+          test -f "$HOME/Downloads/.oculto.pdf"
+          test -f "$HOME/Downloads/recente.pdf"
+
+          # Reinstalação idempotente com --no-autostart preserva config do usuário
+          mkdir -p "$HOME/.config/download-redirector"
+          cp "$TMP/test.json" "$HOME/.config/download-redirector/config.json"
+          "$TMP/extract/download-redirector/install.sh" --no-autostart
+          test ! -f "$HOME/.config/autostart/download-redirector.desktop"
+          test -f "$HOME/.config/download-redirector/config.json"
+
+          # uninstall.sh preserva config e estado; --purge remove tudo
+          "$HOME/.local/lib/download-redirector/uninstall.sh"
+          test ! -e "$BIN"
+          test ! -d "$HOME/.local/lib/download-redirector"
+          test ! -e "$HOME/.local/share/applications/download-redirector.desktop"
+          test -f "$HOME/.config/download-redirector/config.json"
+
+          "$TMP/extract/download-redirector/install.sh"
+          "$TMP/extract/download-redirector/uninstall.sh" --purge
+          test ! -d "$HOME/.config/download-redirector"
+          test ! -d "$HOME/.local/state/download-redirector"
+
+      - name: Publicar artefato Linux (.tar.gz)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: download-redirector-linux-x64
+          path: out/download-redirector-linux-x64.tar.gz
+          retention-days: 14
+
+      - name: Smoke test Windows (--version, --once e UI ativa por 10 s)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path '.\publish\download-redirector.exe').Path
+          $tmp = Join-Path $env:TEMP ("dr-ci-" + [guid]::NewGuid().ToString("N"))
+          $proc = $null
+          try {
+              $src = Join-Path $tmp 'downloads'
+              $docs = Join-Path $tmp 'docs'
+              $other = Join-Path $tmp 'other'
+              New-Item -ItemType Directory -Path $src, $docs, $other | Out-Null
+
+              # 1. --version
+              $verOut = Join-Path $tmp 'version.txt'
+              $verProc = Start-Process -FilePath $exe -ArgumentList @('--version') -NoNewWindow -Wait -PassThru -RedirectStandardOutput $verOut
+              $ver = (Get-Content -Path $verOut -Raw).Trim()
+              Write-Host "Versão publicada: $ver"
+              if ($verProc.ExitCode -ne 0 -or $ver -notlike 'download-redirector *') {
+                  throw "Saída inesperada de --version: '$ver' (exit $($verProc.ExitCode))"
+              }
+
+              # 2. --once --config <temp>
+              $cfgPath = Join-Path $tmp 'config.json'
+              @{
+                  ExecutionIntervalMinutes = 60
+                  Folders = @(
+                      @{
+                          SourcePath = $src
+                          DefaultTargetPath = $other
+                          Targets = @(
+                              @{ TargetPath = $docs; Extensions = @('.pdf') }
+                          )
+                      }
+                  )
+              } | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding utf8
+
+              $oldPdf = Join-Path $src 'nota.pdf'
+              $hiddenPdf = Join-Path $src 'oculto.pdf'
+              $recentPdf = Join-Path $src 'recente.pdf'
+              Set-Content -Path $oldPdf -Value 'pdf'
+              Set-Content -Path $hiddenPdf -Value 'hidden'
+              Set-Content -Path $recentPdf -Value 'new'
+              (Get-Item $oldPdf).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddMinutes(-5)
+              (Get-Item $hiddenPdf).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddMinutes(-5)
+              (Get-Item $hiddenPdf).Attributes = (Get-Item $hiddenPdf).Attributes -bor [System.IO.FileAttributes]::Hidden
+
+              $onceErr = Join-Path $tmp 'once.err'
+              $onceProc = Start-Process -FilePath $exe -ArgumentList @('--once', '--config', $cfgPath) -NoNewWindow -Wait -PassThru -RedirectStandardError $onceErr
+              if ($onceProc.ExitCode -ne 0) {
+                  Get-Content -Path $onceErr -ErrorAction SilentlyContinue | Write-Host
+                  throw "--once falhou com código $($onceProc.ExitCode)"
+              }
+
+              if (-not (Test-Path (Join-Path $docs 'nota.pdf'))) { throw 'nota.pdf não foi movido para docs' }
+              if (-not (Test-Path $hiddenPdf)) { throw 'oculto.pdf (Hidden) deveria ter sido ignorado' }
+              if (-not (Test-Path $recentPdf)) { throw 'recente.pdf (recente) deveria ter sido ignorado' }
+              Write-Host 'Smoke --once Windows: OK'
+
+              # 3. Inicia com UI por 10 s e confirma que segue vivo (pega falta de lib nativa)
+              $proc = Start-Process -FilePath $exe -ArgumentList @('--config', $cfgPath) -PassThru
+              Start-Sleep -Seconds 10
+              $proc.Refresh()
+              if ($proc.HasExited) {
+                  $logPath = Join-Path $env:LOCALAPPDATA 'DownloadRedirector\app.log'
+                  if (Test-Path $logPath) { Get-Content -Path $logPath | Write-Host }
+                  throw "App com UI encerrou prematuramente com código $($proc.ExitCode)"
+              }
+              Write-Host "Smoke UI Windows (vivo após 10 s, PID $($proc.Id)): OK"
+          }
+          finally {
+              if ($proc -and -not $proc.HasExited) {
+                  Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                  $proc.WaitForExit(3000) | Out-Null
+              }
+              if (Test-Path $tmp) {
+                  Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
+              }
+          }
+
+      - name: Instalar Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        run: choco install innosetup --yes --no-progress
+
+      - name: Validar compilação do instalador Windows (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: installer\build-installer.bat 2.0.0-ci

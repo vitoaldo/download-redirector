@@ -5,20 +5,25 @@ REM Uso: build-installer.bat <versao>
 REM Exemplo: build-installer.bat 1.0.0
 REM ==========================================================================
 
-set VERSION=%1
+set "VERSION=%~1"
 if "%VERSION%"=="" (
-    echo ERRO: Versao nao informada. Uso: build-installer.bat 1.0.0
+    echo ERRO: Versao nao informada. Uso: build-installer.bat 2.0.0
     exit /b 1
 )
 
 echo === Buscando ISCC.exe ===
 set "ISCC="
-for /d %%D in ("C:\Program Files (x86)\Inno Setup*") do (
-    if exist "%%D\ISCC.exe" set "ISCC=%%D\ISCC.exe"
+for /f "delims=" %%I in ('where iscc 2^>nul') do (
+    if not defined ISCC set "ISCC=%%I"
+)
+if not defined ISCC (
+    for /d %%D in ("C:\Program Files (x86)\Inno Setup*" "C:\Program Files\Inno Setup*") do (
+        if exist "%%D\ISCC.exe" set "ISCC=%%D\ISCC.exe"
+    )
 )
 
 if "%ISCC%"=="" (
-    echo ERRO: ISCC.exe nao encontrado em Program Files x86
+    echo ERRO: ISCC.exe nao encontrado no PATH nem em Program Files
     exit /b 1
 )
 
